@@ -52,26 +52,15 @@ cmake .. -G "Visual Studio 17 2022" -DCMAKE_TOOLCHAIN_FILE=<your-vcpkg-root>/scr
 cmake --build . --config Debug
 ```
 
-Targets:
-
-- `ACG` — the interactive application (startup project in the generated `build/ACG.sln`).
-- `DICOMMetadataReport` — command-line DICOM tool.
-- `dicom_metadata` — static library with the DICOM reader, used by both.
+Target: `ACG`, the interactive application (startup project in the generated `build/ACG.sln`). The `src/dicom/` sources are compiled directly into it and it links GDCM (`gdcmMSFF`). With the vcpkg toolchain the GDCM DLLs are copied next to `ACG.exe` automatically.
 
 Run:
 
 - `ACG` must run with the **repository root as working directory** (it loads `res/...` with relative paths). Visual Studio is already configured for this (`VS_DEBUGGER_WORKING_DIRECTORY`). From a terminal: `cd` to the repo root and run `build\Debug\ACG.exe`.
 - In the app, use the **DICOM CT Folder Inspection** panel: enter a folder → **Inspect** → pick acquisition → **Assemble CPU volume** → **Upload 3D texture to GPU** → **Render CT volume**.
-- CLI examples (from repo root):
-  ```console
-  build\Debug\DICOMMetadataReport.exe <file-or-folder> res/DICOM/metadata_report.txt
-  build\Debug\DICOMMetadataReport.exe --inspect-folder <series-folder>
-  build\Debug\DICOMMetadataReport.exe --inspect-slice <file.dcm>
-  build\Debug\DICOMMetadataReport.exe --assemble-volume <series-folder> 1
-  ```
 - Test data lives in `res/DICOM/` (local, not committed; e.g. `series-000003` has two acquisitions with 217 and 284 slices).
 
-There is no automated test suite; "testing" means building and checking behavior in the app or CLI.
+There is no automated test suite; "testing" means building and checking behavior in the app.
 
 ## 4. Where things are
 
@@ -80,7 +69,6 @@ There is no automated test suite; "testing" means building and checking behavior
 | DICOM header reading, series/acquisition grouping, slice ordering | `src/dicom/dicom_metadata_reader.{h,cpp}` | `DicomMetadataReader::inspectFolder`, structs `DicomAcquisitionSummary`, `DicomFolderInspection` |
 | Pixel decoding (8/16-bit monochrome, rescale → HU, padding mask) | `src/dicom/dicom_metadata_reader.cpp` | `DicomMetadataReader::decodeMonochromeSlice`, struct `DicomSlicePixels` |
 | Volume assembly on CPU (stack slices, validate geometry, slice-step vector) | `src/dicom/dicom_metadata_reader.cpp` | `DicomMetadataReader::assembleVolume`, struct `DicomVolume` |
-| Text report / CLI | `tools/dicom_metadata_report.cpp`, `DicomMetadataReader::writeReport` | |
 | GPU upload (`GL_R32F` volume + `GL_R8` padding mask, size checks) | `src/application.cpp` | `Application::uploadDicomVolumeTexture`, `releaseDicomVolumeTexture` |
 | Model matrix (DICOM orientation/spacing, LPS → scene rotation) | `src/application.cpp` | **Render CT volume** button code in `renderGUI` |
 | Rendering: material + uniforms | `src/graphics/material.{h,cpp}` | `VolumeMaterial` (`useDicomVolume`, `clearDicomVolume`; not drawn while no CT texture is set) |
@@ -91,7 +79,7 @@ There is no automated test suite; "testing" means building and checking behavior
 | Change log | `Agent_Timeline.md` | |
 | Code audit (2026-11-28) and agreed cleanup order | `docs/Copilot_Code_Audit.md` | |
 
-**Agreed cleanup order** (details in `docs/Copilot_Code_Audit.md`): 1) remove VDB (done 2026-11-28) · 2) remove report/CLI · 3) make the repository buildable from a fresh clone: glfw, glew, glm and imgui are ignored by git and are not real submodules; propose the simplest way (e.g. vcpkg, like GDCM) · 4) simplify the reader and rename it to `DicomLoader` · 5) padding as air · 6) physical units in the shader · 7) one-button GUI · 8) transfer function with an HU histogram · 9) optional extras.
+**Agreed cleanup order** (details in `docs/Copilot_Code_Audit.md`): 1) remove VDB (done 2026-11-28) · 2) remove report/CLI (done 2026-11-28) · 3) make the repository buildable from a fresh clone: glfw, glew, glm and imgui are ignored by git and are not real submodules; propose the simplest way (e.g. vcpkg, like GDCM) · 4) simplify the reader and rename it to `DicomLoader` · 5) padding as air · 6) physical units in the shader · 7) one-button GUI · 8) transfer function with an HU histogram · 9) optional extras.
 
 ## 5. Standing rules
 

@@ -62,6 +62,8 @@ This file records project changes made with the coding agent and why they were m
 - Built the volume model transform from DICOM row/column orientation, in-plane spacing, and the measured slice-step vector so the proxy cube reflects acquisition orientation and physical aspect ratio.
 - Set a voxel-informed starting ray step and exposed a DICOM step-size control; this connects the already-uploaded `GL_LINEAR` intensity texture to hardware 3D linear sampling while keeping the renderer separate from the VDB path.
 
+> **Note (added 2026-11-28):** the text report (`writeReport`) and the `DICOMMetadataReport` command-line tool described in the entries above were removed on 2026-11-28; see "Removing the text report and command-line tool (cleanup step 2)" below.
+
 ## 2026-11-27
 
 ### Upright torso orientation for the CT volume
@@ -133,3 +135,17 @@ This file records project changes made with the coding agent and why they were m
   - `light_list` (now empty) and `ambient_light` stay in `Application`, because the framework's `StandardMaterial` reads them. `StandardMaterial::render` was checked: with an empty list it takes its "no light" branch and never indexes the list. Nothing else reads `light_list`; the grid uses its own shader.
   - The **Render CT volume** button now stays visible after rendering; clicking it again re-applies the current window.
   - The 0.7-grey grid is faint on white.
+
+### Removing the text report and command-line tool (cleanup step 2)
+
+- **Files:** `CMakeLists.txt`, `src/dicom/dicom_metadata_reader.h`, `src/dicom/dicom_metadata_reader.cpp`, `README.md`, `CLAUDE.md`. Deleted `tools/dicom_metadata_report.cpp` and the `tools/` folder.
+- **What changed:** About **530 lines removed** (545 deleted, 18 added in code, CMake and README).
+  - **Reader:** deleted `writeReport`, `writeAcquisitionGroup`, `formatTag` and the `valueFor(slice, MetadataField)` overload. These held the second copies of the folder scan, the acquisition group key and the sorting/gap statistics; the copies the GUI uses (`inspectFolder`, `acquisitionGroupKey`, `summarizeAcquisition`) are unchanged.
+  - **`metadataFields`:** the list lost its name and "purpose" strings (the names are now trailing comments). It also lost the 17 tags only the report read. The 12 tags folder inspection uses remain.
+  - **CMake:** the `dicom_metadata` library and `DICOMMetadataReport` targets are gone. `src/dicom/` is compiled straight into `ACG`, which now links `gdcmMSFF` itself.
+- **Why:** The report and CLI duplicated what the in-app panel already shows, and nearly half of the reader file existed only for them. Removing them leaves one path to explain: folder scan → group by Series UID + acquisition number + temporal position → sort slices by Image Position projected onto the slice normal → decode pixels (stored value × slope + intercept = HU) → stack into a volume. Pixel decoding was not touched: `decodeMonochromeSlice` reads its own tags (photometric, padding, window, rescale) straight from each file.
+- **How to test:**
+  - Build, then run `ACG` from the repo root. It should start, which also confirms the GDCM DLLs are still next to `ACG.exe` (the vcpkg toolchain copies them).
+  - Inspect `res/DICOM/.../series-000003`: you should see the same acquisition list and labels as before (2 acquisitions, 217 and 284 slices) and the same spacing numbers.
+  - The slice preview and windowing should work; Assemble → Upload → **Render CT volume** should look unchanged.
+- **Limitations:** Without the GUI there is now no way to write a metadata report or inspect a series; the old code is in git history. The `SliceMetadata` tag map and the class name `DicomMetadataReader` are unchanged (that's cleanup step 4). Audit finding 1.2 (padding sign) could not be checked with the CLI and will be checked in the GUI during step 5. Old build outputs (`DICOMMetadataReport.exe`, `dicom_metadata.lib`) may still sit in `build/`; they are ignored by git and unused.

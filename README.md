@@ -1,23 +1,12 @@
 # Advanced Computer Graphics
 
-## DICOM Metadata Report
-
-The `DICOMMetadataReport` tool accepts one DICOM instance or a folder. For a folder, it searches recursively, groups CT instances by Series Instance UID, acquisition number, and temporal position, spatially orders slices when patient positions are available, and writes group-level metadata plus per-slice geometry to a human-readable report. It warns about repeated slice locations and geometry inconsistencies, since instances in a series are not always one simple volume. It intentionally excludes direct patient-identifying fields.
+## DICOM CT loading
 
 **Cloning this repository does not install GDCM.** It is a required external dependency: CMake calls `find_package(GDCM REQUIRED)` and stops configuration if it cannot find a compatible GDCM development installation. Install GDCM before configuring (for example, `brew install gdcm` on macOS or `sudo apt install libgdcm-dev` on Debian/Ubuntu). On Windows, install a GDCM development package compatible with your compiler and architecture. If CMake cannot locate a custom installation, set `GDCM_DIR` to the directory containing `GDCMConfig.cmake`.
 
 CMake downloads the small ImGuizmo source files during configuration, but it does not download or build GDCM. This is intentional: GDCM is a substantial native dependency, and relying on a preinstalled package avoids silently starting a lengthy, platform-specific dependency build.
 
-Run the tool from the project root:
-
-```console
-./build/DICOMMetadataReport path/to/image.dcm-or-series-folder res/DICOM/metadata_report.txt
-./build/DICOMMetadataReport --inspect-folder path/to/series-folder
-./build/DICOMMetadataReport --inspect-slice path/to/image.dcm
-./build/DICOMMetadataReport --assemble-volume path/to/series-folder 1
-```
-
-The framework's **DICOM CT Folder Inspection** panel accepts a folder path, lists separate series/acquisition groups, and shows their geometry. Select an acquisition and slice to preview its 2D image; window center and width can be adjusted. Click **Assemble CPU volume** to decode and stack every slice of a geometry-validated acquisition in patient-space order. Then click **Upload 3D texture to GPU** to allocate a full-resolution `R32F` intensity texture with `GL_LINEAR` filtering and a separate `R8` pixel-padding mask. The panel checks the GPU's maximum 3D texture dimension and reports upload errors. After upload, **Render CT volume** switches the scene's volume material to the CT ray marcher (nothing is drawn before a CT volume is uploaded). CT intensity is mapped to density using the current window center and width. For example, `res/DICOM/.../series-000003` reports two acquisition groups (217 and 284 slices). The CLI `--assemble-volume` command takes a 1-based acquisition index from the folder inspection output. The metadata and pixel readers are separate components so a future DICOM browser can reuse them without depending on the rendering application.
+The application's **DICOM CT Folder Inspection** panel accepts a folder path, searches it recursively, groups CT instances by Series Instance UID, acquisition number and temporal position, orders slices by patient-space position, and shows each group's geometry. Select an acquisition and slice to preview its 2D image; window center and width can be adjusted. Click **Assemble CPU volume** to decode and stack every slice of a geometry-validated acquisition in patient-space order. Then click **Upload 3D texture to GPU** to allocate a full-resolution `R32F` intensity texture with `GL_LINEAR` filtering and a separate `R8` pixel-padding mask. The panel checks the GPU's maximum 3D texture dimension and reports upload errors. After upload, **Render CT volume** switches the scene's volume material to the CT ray marcher (nothing is drawn before a CT volume is uploaded). CT intensity is mapped to density using the current window center and width. For example, `res/DICOM/.../series-000003` reports two acquisition groups (217 and 284 slices).
 
 ## Build Guide:
  

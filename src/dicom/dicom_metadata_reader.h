@@ -84,9 +84,4 @@ public:
 		const DicomAcquisitionSummary& acquisition,
 		DicomVolume& volume,
 		std::string& errorMessage);
-
-	static bool writeReport(
-		const std::filesystem::path& inputPath,
-		const std::filesystem::path& reportPath,
-		std::string& errorMessage);
 };
