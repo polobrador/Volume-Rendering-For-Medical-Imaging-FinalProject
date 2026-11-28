@@ -22,6 +22,8 @@ public:
 	VolumeMaterial* volumeMaterial = nullptr;
 	glm::vec4 ambient_light;
 	glm::vec3 background_color;
+	// Background in use before switching to the CT, restored when returning to VDB.
+	glm::vec3 vdbBackgroundColor = glm::vec3(0.1f);
 	std::vector<Light*> light_list;
 
 	int window_width;
@@ -79,5 +81,6 @@ private:
 	void loadDicomPreviewSlice(const DicomAcquisitionSummary& acquisition, int sliceIndex);
 	void updateDicomPreviewTexture();
 	void releaseDicomVolumeTexture();
+	void switchToVdbVolume();
 	void uploadDicomVolumeTexture();
 };

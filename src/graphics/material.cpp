@@ -108,7 +108,7 @@ void VolumeMaterial::renderInMenu()
 
 	ImGui::Text("Material Type: %s", std::string("Volume").c_str());
 	if (this->dicomMode)
-		ImGui::Text("Active source: DICOM CT (windowed grayscale transfer)");
+		ImGui::Text("Active source: DICOM CT (absorption-only, windowed density)");
 	else
 		ImGui::Text("Active source: VDB");
 	ImGui::SliderFloat("Absorption coefficient", &abs_coeff, 0.0, 5.0);
@@ -116,10 +116,12 @@ void VolumeMaterial::renderInMenu()
 		ImGui::SliderFloat("DICOM step size", &this->dicomStepSize, 0.001f, 0.1f);
 	else
 		ImGui::SliderFloat("Step size", &step_size, 0.001f, 2.f);
-	if (shader_index == 2) {
+	// The DICOM shader is absorption-only, so emission/scattering controls only
+	// apply to the VDB shaders.
+	if (!this->dicomMode && shader_index == 2) {
 		ImGui::ColorEdit3("Emissive color", (float*)&this->color);
 	}
-	if (shader_index == 3) {
+	if (!this->dicomMode && shader_index == 3) {
 		ImGui::ColorEdit3("Emissive color", (float*)&this->color);
 		ImGui::SliderFloat("Scattering coefficient", &scat_coeff, 0.0, 5.0);
 		ImGui::SliderFloat("Isotropy", &g, -1.0, 1.0);

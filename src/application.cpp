@@ -258,10 +258,7 @@ void Application::renderGUI()
                         if (this->volumeMaterial->dicomMode)
                         {
                             if (ImGui::Button("Use VDB bunny"))
-                            {
-                                this->volumeMaterial->useVdbVolume();
-                                this->volumeNode->model = glm::mat4(1.f);
-                            }
+                                this->switchToVdbVolume();
                         }
                         else if (ImGui::Button("Render CT volume"))
                         {
@@ -324,7 +321,22 @@ void Application::renderGUI()
                                 this->dicomWindowCenter,
                                 this->dicomWindowWidth,
                                 2.f / static_cast<float>(maximumDimension));
-                            this->volumeNode->model = model;
+                            // DICOM geometry is in patient LPS space (+x left, +y posterior,
+                            // +z superior), but the scene is Y-up with the default camera on +Z.
+                            // Rotate patient space so superior -> +Y (upright torso),
+                            // anterior -> +Z (patient faces the default camera) and
+                            // left -> +X. This is a proper rotation (det = +1), so the
+                            // anatomy is not mirrored.
+                            const glm::mat4 patientToWorld(
+                                glm::vec4(1.f, 0.f, 0.f, 0.f),  // patient +x (left)      -> world +X
+                                glm::vec4(0.f, 0.f, -1.f, 0.f), // patient +y (posterior) -> world -Z
+                                glm::vec4(0.f, 1.f, 0.f, 0.f),  // patient +z (superior)  -> world +Y
+                                glm::vec4(0.f, 0.f, 0.f, 1.f));
+                            this->volumeNode->model = patientToWorld * model;
+                            // The CT shader is absorption-only, so it can only darken the
+                            // background; a white background gives X-ray-like contrast.
+                            this->vdbBackgroundColor = this->background_color;
+                            this->background_color = glm::vec3(1.f);
                         }
                     }
                     if (!this->dicomGpuTextureStatus.empty())
@@ -489,12 +501,7 @@ void Application::updateDicomPreviewTexture()
 
 void Application::releaseDicomVolumeTexture()
 {
-	if (this->volumeMaterial && this->volumeMaterial->dicomMode)
-	{
-		this->volumeMaterial->useVdbVolume();
-		if (this->volumeNode)
-			this->volumeNode->model = glm::mat4(1.f);
-	}
+	this->switchToVdbVolume();
 	const GLuint textures[] = { this->dicomVolumeTexture, this->dicomPaddingTexture };
 	glDeleteTextures(2, textures);
 	this->dicomVolumeTexture = 0;
@@ -502,6 +509,17 @@ void Application::releaseDicomVolumeTexture()
 	this->dicomVolumeUploaded = false;
 	this->dicomGpuTextureMiB = 0.0;
 	this->dicomGpuTextureStatus.clear();
+}
+
+void Application::switchToVdbVolume()
+{
+	if (!this->volumeMaterial || !this->volumeMaterial->dicomMode)
+		return;
+	this->volumeMaterial->useVdbVolume();
+	if (this->volumeNode)
+		this->volumeNode->model = glm::mat4(1.f);
+	// Undo the CT's white background.
+	this->background_color = this->vdbBackgroundColor;
 }
 
 void Application::uploadDicomVolumeTexture()

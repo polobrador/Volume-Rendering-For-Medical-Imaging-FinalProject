@@ -1,5 +1,10 @@
 #version 330 core
 
+// Absorption-only ray marcher for CT volumes.
+// The scene has no light sources driving the CT, so the volume neither emits nor
+// scatters light: each ray only attenuates the background (Beer-Lambert law),
+// similar to an X-ray projection.
+
 in vec3 v_position;
 
 uniform vec3 u_background_color;
@@ -10,7 +15,6 @@ uniform vec3 u_local_camera_position;
 uniform float u_step_size;
 uniform float u_window_center;
 uniform float u_window_width;
-uniform vec3 u_emission_color;
 uniform sampler3D u_volume_texture;
 uniform sampler3D u_padding_texture;
 
@@ -53,8 +57,6 @@ void main()
     float stepSize = max(u_step_size, 0.0001);
     float opticalThickness = 0.0;
     float rayMarch = entryDist + 0.5 * stepSize;
-    vec3 accumulatedEmission = vec3(0.0);
-    float transmittance = 1.0;
 
     while (rayMarch < exitDist)
     {
@@ -62,19 +64,16 @@ void main()
         vec3 uvw = (samplePosition - u_aabb_min) / (u_aabb_max - u_aabb_min);
         if (texture(u_padding_texture, uvw).r < 0.5)
         {
-            float modalityValue = texture(u_volume_texture, uvw).r;
-            float density = windowValue(modalityValue);
-            float sampleAbsorption = density * u_abs_coeff;
-            opticalThickness += sampleAbsorption * stepSize;
-            transmittance = exp(-opticalThickness);
-            accumulatedEmission += sampleAbsorption * u_emission_color *
-                transmittance * stepSize;
-            if (transmittance < 0.01)
+            float density = windowValue(texture(u_volume_texture, uvw).r);
+            opticalThickness += density * u_abs_coeff * stepSize;
+            // Once less than 1% of the background survives, further samples
+            // cannot visibly change the pixel.
+            if (opticalThickness > 4.6052) // -ln(0.01)
                 break;
         }
         rayMarch += stepSize;
     }
 
-    vec3 color = u_background_color * transmittance + accumulatedEmission;
-    FragColor = vec4(color, 1.0);
+    float transmittance = exp(-opticalThickness);
+    FragColor = vec4(u_background_color * transmittance, 1.0);
 }

@@ -7,3 +7,6 @@ res/volumes*
 res/3D textures/*
 imgui.ini
 /out/
+# Local CT test data (may contain patient information) - never commit
+res/DICOM/
+*.dcm
