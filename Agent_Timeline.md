@@ -569,3 +569,18 @@ This file records project changes made with the coding agent and why they were m
   - The 0.2 mm minimum is a safety margin, not a measured limit: frame times were not measured.
   - Esc still quits the app immediately (see the final review).
   - Paths with quotes *inside* the folder name would lose them (Windows does not allow `"` in file names, so this cannot happen there).
+
+### Architecture overview for the presentation
+
+- **Files:** `docs/Architecture.md` (new), `Agent_Timeline.md`. No code changes.
+- **What changed:** added a 15-minute overview of the final program for classmates who know OpenGL but not our code. It covers:
+  - what the program does, with the X-ray and emission-absorption screenshots;
+  - a Mermaid pipeline diagram;
+  - one section per stage (inspect/group/sort, decode to HU, assemble, histogram, GPU texture and geometry, transfer function table, ray marching, GUI), each with its key concept, file/function and formula;
+  - the design decisions with their reasons;
+  - the limitations collected from this timeline;
+  - likely teacher questions with short answers;
+  - build/run pointers.
+- **Why:** the timeline is a chronological change log, so it's long and step by step. For the presentation we need one short document that explains the *final* design in pipeline order.
+- **How to test:** open `docs/Architecture.md` on GitHub. The Mermaid diagram and both screenshots should render. The function names, defaults and formulas match the code as of commit `c11fb7d`.
+- **Limitations:** the document describes the code at this commit. If the code changes, update it together with this timeline.
