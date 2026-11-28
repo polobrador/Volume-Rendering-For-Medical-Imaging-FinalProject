@@ -8,9 +8,6 @@
 #include "mesh.h"
 #include "texture.h"
 #include "shader.h"
-#include <openvdbReader.h>
-#include <grid.h>
-#include <accessor.h>
 
 class Material {
 public:
@@ -31,29 +28,18 @@ public:
 	~VolumeMaterial();
 
 	float abs_coeff = 0.5;
-	float step_size = 0.5;
-	int shader_index = 0;
-	float scat_coeff = 0.5;
-	float g = 0.0;
-	bool dicomMode = false;
+	// 0 means no CT volume is loaded; the volume is then not drawn.
 	GLuint dicomIntensityTexture = 0;
 	GLuint dicomPaddingTexture = 0;
 	float dicomWindowCenter = 40.f;
 	float dicomWindowWidth = 350.f;
 	float dicomStepSize = 0.004f;
-	Shader* vdbShader = NULL;
-	Shader* dicomShader = NULL;
 
 	void setUniforms(Camera* camera, glm::mat4 model) override;
 	void render(Mesh* mesh, glm::mat4 model, Camera* camera) override;
 	void useDicomVolume(GLuint intensityTexture, GLuint paddingTexture,
 		float windowCenter, float windowWidth, float stepSize);
-	void useVdbVolume();
-
-	void loadVDB(std::string file_path);
-	void estimate3DTexture(easyVDB::OpenVDBReader* vdbReader);
-
-
+	void clearDicomVolume();
 
 	void renderInMenu() override;
 };

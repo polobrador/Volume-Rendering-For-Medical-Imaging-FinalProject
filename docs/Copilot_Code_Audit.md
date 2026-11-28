@@ -110,9 +110,10 @@ Each step is one feature and should compile on its own. Steps that touch several
 
 1. **Remove the VDB path** (section 2). This removes the most code, so later steps touch less.
 2. **Remove the report and the CLI tool**, and compile `src/dicom/` into `ACG`. Update `CMakeLists.txt` and the README.
-3. **Simplify the reader:** plain `SliceMetadata` struct, one `sliceNormal()` helper, drop the second geometry check and the overflow checks.
-4. **Padding:** fix the US/SS sign issue (1.2), replace padding with air on the CPU, and delete the mask texture (1.3).
-5. **Physical units in the shader** (1.1): step length in mm, sigma per mm. This must come before the transfer function.
-6. **GUI:** one **Load volume** button, extract `buildVolumeModelMatrix` and `resetDicomVolume`, show one memory line, clear GL errors before upload (1.5).
-7. **Transfer function** (the main feature): tissue-class list → 1D lookup texture → shader, with visibility toggles.
-8. Optional: back-face rendering so the camera can go inside the volume (1.6), the naming cleanups (4.5), then the emission-absorption mode.
+3. *(Added 2026-11-28, after the audit.)* **Make the repository buildable from a fresh clone:** glfw, glew, glm and imgui are ignored by git and are not real submodules; propose the simplest way (e.g. vcpkg, like GDCM).
+4. **Simplify the reader:** plain `SliceMetadata` struct, one `sliceNormal()` helper, drop the second geometry check and the overflow checks.
+5. **Padding:** fix the US/SS sign issue (1.2), replace padding with air on the CPU, and delete the mask texture (1.3).
+6. **Physical units in the shader** (1.1): step length in mm, sigma per mm. This must come before the transfer function.
+7. **GUI:** one **Load volume** button, extract `buildVolumeModelMatrix` and `resetDicomVolume`, show one memory line, clear GL errors before upload (1.5).
+8. **Transfer function** (the main feature): tissue-class list → 1D lookup texture → shader, with visibility toggles.
+9. Optional: back-face rendering so the camera can go inside the volume (1.6), the naming cleanups (4.5), then the emission-absorption mode.

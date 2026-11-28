@@ -27,7 +27,9 @@ void Application::init(GLFWwindow* window)
     this->flag_wireframe = false;
 
     this->ambient_light = glm::vec4(0.75f, 0.75f, 0.75f, 1.f);
-    this->background_color = glm::vec3(0.1f, 0.1f, 0.1f);
+    // White background: the absorption-only CT shader can only darken it,
+    // which gives X-ray-like contrast (dense tissue dark, empty space white).
+    this->background_color = glm::vec3(1.f, 1.f, 1.f);
 
     /* ADD NODES TO THE SCENE */
     /*
@@ -44,12 +46,6 @@ void Application::init(GLFWwindow* window)
     volume->material = this->volumeMaterial;
     this->volumeNode = volume;
     this->node_list.push_back(volume);
-
-	// Add light source to list of nodes and lights
-	Light* light_source = new Light(glm::vec3(-1.5f, 2.0f, 2.0f));
-	this->node_list.push_back(light_source);
-	this->light_list.push_back(light_source);
-
 }
 
 
@@ -255,12 +251,7 @@ void Application::renderGUI()
                     {
                         ImGui::Text("GPU upload complete (%.1f MiB); GL_LINEAR intensity filtering enabled.",
                             this->dicomGpuTextureMiB);
-                        if (this->volumeMaterial->dicomMode)
-                        {
-                            if (ImGui::Button("Use VDB bunny"))
-                                this->switchToVdbVolume();
-                        }
-                        else if (ImGui::Button("Render CT volume"))
+                        if (ImGui::Button("Render CT volume"))
                         {
                             const std::array<double, 3> columnVector = {
                                 this->dicomVolume.orientation[0] *
@@ -333,10 +324,6 @@ void Application::renderGUI()
                                 glm::vec4(0.f, 1.f, 0.f, 0.f),  // patient +z (superior)  -> world +Y
                                 glm::vec4(0.f, 0.f, 0.f, 1.f));
                             this->volumeNode->model = patientToWorld * model;
-                            // The CT shader is absorption-only, so it can only darken the
-                            // background; a white background gives X-ray-like contrast.
-                            this->vdbBackgroundColor = this->background_color;
-                            this->background_color = glm::vec3(1.f);
                         }
                     }
                     if (!this->dicomGpuTextureStatus.empty())
@@ -380,7 +367,6 @@ void Application::renderGUI()
                             "%s", this->dicomSliceStatus.c_str());
                     }
                 }
-                ImGui::TextWrapped("The CT volume can be rendered after upload. Use VDB bunny to return to the original VDB volume.");
             }
         }
         ImGui::TreePop();
@@ -501,7 +487,9 @@ void Application::updateDicomPreviewTexture()
 
 void Application::releaseDicomVolumeTexture()
 {
-	this->switchToVdbVolume();
+	// Stop the material from using the textures before deleting them.
+	if (this->volumeMaterial)
+		this->volumeMaterial->clearDicomVolume();
 	const GLuint textures[] = { this->dicomVolumeTexture, this->dicomPaddingTexture };
 	glDeleteTextures(2, textures);
 	this->dicomVolumeTexture = 0;
@@ -509,17 +497,6 @@ void Application::releaseDicomVolumeTexture()
 	this->dicomVolumeUploaded = false;
 	this->dicomGpuTextureMiB = 0.0;
 	this->dicomGpuTextureStatus.clear();
-}
-
-void Application::switchToVdbVolume()
-{
-	if (!this->volumeMaterial || !this->volumeMaterial->dicomMode)
-		return;
-	this->volumeMaterial->useVdbVolume();
-	if (this->volumeNode)
-		this->volumeNode->model = glm::mat4(1.f);
-	// Undo the CT's white background.
-	this->background_color = this->vdbBackgroundColor;
 }
 
 void Application::uploadDicomVolumeTexture()

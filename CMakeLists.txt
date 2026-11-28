@@ -136,11 +136,6 @@ set_property(TARGET glm PROPERTY CXX_STANDARD 20)
 set_property(TARGET glm PROPERTY FOLDER "External/glm")
 target_link_libraries(${PROJECT_NAME} PUBLIC glm)
 
-# easyVDB
-add_subdirectory(libraries/easyVDB)
-target_link_libraries(${PROJECT_NAME} PUBLIC easyVDB)
-set_property(TARGET easyVDB PROPERTY FOLDER "External/easyVDB")
-
 # imgui
 add_library(imgui STATIC
     ${DIR_LIBS}/imgui/imgui.cpp

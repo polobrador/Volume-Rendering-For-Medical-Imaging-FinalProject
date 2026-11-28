@@ -6,7 +6,7 @@ Guidance for Claude Code (and for group members) working in this repository.
 
 - University group prototype for the **Advanced Computer Graphics** course: **direct volume rendering of medical CT data** (DICOM series).
 - Built on top of the course lab framework (`ACGFrameworkStudent`: GLFW + GLEW + GLM + ImGui, a scene of nodes, materials and shaders). DICOM support uses **GDCM**.
-- The original lab content — the VDB bunny cloud (`res/3D textures/bunny_cloud.vdb`, easyVDB, `homogeneous/heterogeneous/emissionabsorption/scattering.fs`, the **Use VDB bunny** switch) — is **no longer needed and will be removed**. Do not build new features on the VDB path; when it is removed, do it as its own planned step.
+- The original lab content — the VDB bunny cloud (`res/3D textures/bunny_cloud.vdb`, easyVDB, `homogeneous/heterogeneous/emissionabsorption/scattering.fs`, the **Use VDB bunny** switch) — was **removed on 2026-11-28** (cleanup step 1). Do not reintroduce it.
 
 ## 2. Rendering design (agreed with our teacher)
 
@@ -40,7 +40,7 @@ pixel = background * exp( - sum_over_samples( sigma(HU) * stepSize ) )
 Prerequisites (see `README.md` for full platform notes):
 
 - CMake ≥ 3.9, a C++20 compiler (the team uses Visual Studio 2022 on Windows).
-- Submodules in `libraries/` (glfw, glew-cmake, glm, imgui, easyVDB): `git submodule update --init --recursive`.
+- Libraries in `libraries/` (glfw, glew-cmake, glm, imgui). They are listed in `.gitmodules` but are **not** tracked by git (`libraries/*` is ignored), so `git submodule update --init --recursive` does not fetch them; each member currently has local copies. See cleanup step 3.
 - **GDCM must be installed separately** (CMake uses `find_package(GDCM REQUIRED)`). The team installs it through **vcpkg**: `vcpkg install gdcm:x64-windows`. CMake downloads the two ImGuizmo files itself.
 
 Configure and build (Windows, from the repo root; each member fills in their own vcpkg root):
@@ -83,7 +83,7 @@ There is no automated test suite; "testing" means building and checking behavior
 | Text report / CLI | `tools/dicom_metadata_report.cpp`, `DicomMetadataReader::writeReport` | |
 | GPU upload (`GL_R32F` volume + `GL_R8` padding mask, size checks) | `src/application.cpp` | `Application::uploadDicomVolumeTexture`, `releaseDicomVolumeTexture` |
 | Model matrix (DICOM orientation/spacing, LPS → scene rotation) | `src/application.cpp` | **Render CT volume** button code in `renderGUI` |
-| Rendering: material + uniforms, source switch | `src/graphics/material.{h,cpp}` | `VolumeMaterial` (`dicomShader`, `useVdbVolume`) |
+| Rendering: material + uniforms | `src/graphics/material.{h,cpp}` | `VolumeMaterial` (`useDicomVolume`, `clearDicomVolume`; not drawn while no CT texture is set) |
 | Rendering: ray marcher | `res/shaders/basic.vs`, `res/shaders/dicom_volume.fs` | |
 | GUI (DICOM panel, 2D slice preview, window controls) | `src/application.cpp` | `Application::renderGUI`, `loadDicomPreviewSlice`, `updateDicomPreviewTexture` |
 | Framework (camera, scene nodes, mesh, shader, texture) | `src/framework/`, `src/graphics/` | |
@@ -91,7 +91,7 @@ There is no automated test suite; "testing" means building and checking behavior
 | Change log | `Agent_Timeline.md` | |
 | Code audit (2026-11-28) and agreed cleanup order | `docs/Copilot_Code_Audit.md` | |
 
-**Agreed cleanup order** (details in `docs/Copilot_Code_Audit.md`): 1) remove VDB · 2) remove report/CLI · 3) simplify the reader and rename it to `DicomLoader` · 4) padding as air · 5) physical units in the shader · 6) one-button GUI · 7) transfer function with an HU histogram · 8) optional extras.
+**Agreed cleanup order** (details in `docs/Copilot_Code_Audit.md`): 1) remove VDB (done 2026-11-28) · 2) remove report/CLI · 3) make the repository buildable from a fresh clone: glfw, glew, glm and imgui are ignored by git and are not real submodules; propose the simplest way (e.g. vcpkg, like GDCM) · 4) simplify the reader and rename it to `DicomLoader` · 5) padding as air · 6) physical units in the shader · 7) one-button GUI · 8) transfer function with an HU histogram · 9) optional extras.
 
 ## 5. Standing rules
 

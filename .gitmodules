@@ -10,6 +10,3 @@
 [submodule "libraries/imgui"]
 	path = libraries/imgui
 	url = https://github.com/ocornut/imgui
-[submodule "libraries/easyVDB"]
-	path = libraries/easyVDB
-	url = https://github.com/victorubieto/easyVDB

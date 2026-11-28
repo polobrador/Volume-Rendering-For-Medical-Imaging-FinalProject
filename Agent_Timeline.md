@@ -86,6 +86,8 @@ This file records project changes made with the coding agent and why they were m
 - The background can still be changed manually in the Scene panel while viewing the CT.
 - Refactor: the "switch back to VDB" logic (VDB shader, identity model matrix, restored background) now lives in one `Application::switchToVdbVolume()` helper used by both the button and `releaseDicomVolumeTexture()`, so the two paths cannot drift apart.
 
+> **Note (added 2026-11-28):** the VDB-related parts of the 2026-11-27 entries above (**Use VDB bunny**, the background save/restore, and `switchToVdbVolume`) were removed on 2026-11-28; see "Removing the VDB bunny path (cleanup step 1)" below. The white background is now set once at startup.
+
 ## 2026-11-28
 
 ### Project guide for the coding agent (CLAUDE.md)
@@ -111,3 +113,23 @@ This file records project changes made with the coding agent and why they were m
 - **Why:** That code was written by another AI tool, and every group member must be able to explain it. The audit confirms the DICOM concepts that were done correctly: rescale slope/intercept to get HU, signed pixels and Bits Stored, slice ordering by Image Position projected onto the slice normal, and slice spacing from positions rather than Slice Thickness. It also found the main rendering bug: the shader adds up absorption in local cube units instead of millimetres, so Beer-Lambert (`exp(-sum sigma * distance)`) is not physically scaled. Finally it lists the code that can be removed to keep the prototype simple.
 - **How to test:** Read `docs/Copilot_Code_Audit.md`; each finding names a file and function that can be checked in the code.
 - **Limitations:** Line numbers refer to commit `a1ea902` and will drift as the cleanup proceeds. The possible padding-value sign issue (finding 1.2) was not checked against the real data, because the CLI tool was not built at audit time.
+
+### Removing the VDB bunny path (cleanup step 1)
+
+- **Files:** `src/graphics/material.h`, `src/graphics/material.cpp`, `src/application.h`, `src/application.cpp`, `CMakeLists.txt`, `.gitmodules`, `README.md`, `CLAUDE.md`, `docs/Copilot_Code_Audit.md`. Deleted `res/shaders/homogeneous.fs`, `heterogeneous.fs`, `emissionabsorption.fs` and `scattering.fs`. Also deleted two local, untracked items: `libraries/easyVDB/` and `res/3D textures/bunny_cloud.vdb`.
+- **What changed:**
+  - `VolumeMaterial` now only renders the DICOM CT. The VDB loader (`loadVDB`, `estimate3DTexture`), the lab shader selector and the emission/scattering/light uniforms are gone.
+  - `useVdbVolume` is replaced by `clearDicomVolume()`, which only clears the texture IDs. `VolumeMaterial::render` returns early while no CT texture is set, so the cube is not drawn before upload.
+  - In `Application`, the Light scene node, **Use VDB bunny**, `switchToVdbVolume` and the background save/restore are removed. The background is white from startup.
+  - easyVDB is removed from CMake and from `.gitmodules` (`git config --file .gitmodules --remove-section submodule.libraries/easyVDB`). It was never in the git index or `.git/config`.
+  - The cleanup order has a new step 3: make the repository buildable from a fresh clone.
+- **Why:** The bunny cloud was lab content and is not part of the CT project. Keeping it made the material a switch between two renderers; now there is one material, one shader and one data source. Concept: the CT renderer is absorption-only (Beer-Lambert, `background * exp(-opticalThickness)`), so it uses no lights. That is why the light node and its uniforms could go. A white background works like X-ray film: the volume can only darken it.
+- **How to test:**
+  - Build with `cmake --build build --config Debug` and run `ACG` from the repo root.
+  - At startup you should see a white background and the grid, no volume, and no `.vdb` loading in the console.
+  - Then Inspect → Assemble → Upload → **Render CT volume**: the CT should look exactly as before.
+  - Inspect a new folder or switch acquisition: the volume should disappear without a crash.
+- **Limitations:**
+  - `light_list` (now empty) and `ambient_light` stay in `Application`, because the framework's `StandardMaterial` reads them. `StandardMaterial::render` was checked: with an empty list it takes its "no light" branch and never indexes the list. Nothing else reads `light_list`; the grid uses its own shader.
+  - The **Render CT volume** button now stays visible after rendering; clicking it again re-applies the current window.
+  - The 0.7-grey grid is faint on white.
