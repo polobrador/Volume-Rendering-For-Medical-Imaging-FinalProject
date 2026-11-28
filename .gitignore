@@ -1,5 +1,8 @@
 build/*
-libraries/*
+# Old hand-copied libraries (now installed by vcpkg); kept ignored so stale local copies are never committed
+libraries/
+# vcpkg packages if CMake is configured from the repo root
+vcpkg_installed/
 build-sln/*
 .vs/*
 .vscode/*

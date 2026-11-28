@@ -149,3 +149,27 @@ This file records project changes made with the coding agent and why they were m
   - Inspect `res/DICOM/.../series-000003`: you should see the same acquisition list and labels as before (2 acquisitions, 217 and 284 slices) and the same spacing numbers.
   - The slice preview and windowing should work; Assemble → Upload → **Render CT volume** should look unchanged.
 - **Limitations:** Without the GUI there is now no way to write a metadata report or inspect a series; the old code is in git history. The `SliceMetadata` tag map and the class name `DicomMetadataReader` are unchanged (that's cleanup step 4). Audit finding 1.2 (padding sign) could not be checked with the CLI and will be checked in the GUI during step 5. Old build outputs (`DICOMMetadataReport.exe`, `dicom_metadata.lib`) may still sit in `build/`; they are ignored by git and unused.
+
+### All dependencies from a vcpkg manifest (cleanup step 3)
+
+- **Files:** `vcpkg.json` (new), `CMakeLists.txt`, `src/framework/includes.h`, `src/main.cpp`, `.gitignore`, `README.md`, `CLAUDE.md`. Deleted `.gitmodules`, plus the local, untracked `libraries/` folder (~280 MB).
+- **What changed:**
+  - `vcpkg.json` lists every dependency: gdcm, glew, glfw3, glm, imgui (with the `glfw-binding` and `opengl3-binding` features) and imguizmo. Versions are pinned by `builtin-baseline` (vcpkg commit `99541cc`).
+  - **CMake:** about 45 lines that built glfw, glew, glm and imgui from `libraries/` and downloaded ImGuizmo were replaced by one `find_package` per library and a single `target_link_libraries`. The three `GLM_*` defines now sit on `ACG`, and `-DGLEW_STATIC` is gone because vcpkg's GLEW is a DLL.
+  - **Code:** the two ImGui backend includes lost their `backends/` prefix, because vcpkg installs those headers flat.
+  - **README:** rewritten for Windows/Visual Studio only, with the exact steps after cloning.
+- **Why:** Before this step a fresh clone could not build. `libraries/` was ignored by git and `.gitmodules` listed submodules git never tracked, so every member had hand-copied library folders at whatever versions they happened to download. ImGuizmo was downloaded from GitHub `master` at every configure, with no version and no checksum. We compared three fixes:
+  - **(a) vcpkg manifest (chosen).** We already needed vcpkg and the toolchain flag for GDCM, so it adds no new tool or step; it even removes `vcpkg install gdcm`. Every library, ImGuizmo included, is pinned in one small file, and the CMake file got shorter.
+  - **(b) Real git submodules.** These would need no CMake changes, but teammates must remember `--recurse-submodules`, GDCM would still need vcpkg (two mechanisms), and ImGuizmo would stay unpinned.
+  - **(c) Committing the library sources.** This adds several thousand files of third-party code with no history and noisy diffs, and still doesn't cover GDCM.
+
+  Concept: a *package manager in manifest mode* reads the dependency list from the repository, so cloning plus one configure command produces the same libraries for everyone.
+- **How to test:**
+  - Follow the README: run `cmake -S . -B build -G "Visual Studio 17 2022" -DCMAKE_TOOLCHAIN_FILE=<vcpkg>/scripts/buildsystems/vcpkg.cmake`, then `cmake --build build --config Debug`, then run `build\Debug\ACG.exe` from the repo root.
+  - Verified 2026-11-28: the main `build/` and a fresh clone in a temporary folder outside the project (with these uncommitted changes applied) both configured and built. The clone had no `libraries/` folder, and all 14 DLLs (GDCM, GLEW, GLFW, …) were copied next to `ACG.exe`. `ACG` started and loaded GLEW 2.3.1, the cube mesh and the CT shader.
+- **Limitations:**
+  - On this machine the configure took 2 min (main build) and 23 s (clone), because vcpkg reused binaries from its cache. On a new machine the first configure compiles everything and takes about 10–20 min (GDCM is the slowest).
+  - Library versions moved slightly: glfw 3.5.1 instead of a 3.6 development commit, imgui 1.93.0 instead of 1.93.1-dev, glm 1.0.3, ImGuizmo 1.10. None of them was modified locally.
+  - Mac and Linux are not supported.
+  - `libraries/` stays in `.gitignore`, so a teammate's old local copy can't be committed by accident.
+  - The app was only started, not used: the DICOM load and render still need a manual check.

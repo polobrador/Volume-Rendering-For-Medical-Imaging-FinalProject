@@ -5,7 +5,6 @@ project(ACG LANGUAGES C CXX)
 # Directories
 set(DIR_ROOT       ${CMAKE_CURRENT_LIST_DIR})
 set(DIR_SOURCES    "${DIR_ROOT}/src")
-set(DIR_LIBS       "${DIR_ROOT}/libraries")
 
 # Init with Debug mode
 if (NOT EXISTS ${CMAKE_BINARY_DIR}/CMakeCache.txt)
@@ -14,29 +13,16 @@ if (NOT EXISTS ${CMAKE_BINARY_DIR}/CMakeCache.txt)
     endif()
 endif()
 
-# enable FetchContent
-include(FetchContent)
-
-# DICOM metadata reader
-find_package(GDCM REQUIRED)
+# Dependencies: all installed by vcpkg from vcpkg.json (manifest mode).
+# Configure with -DCMAKE_TOOLCHAIN_FILE=<your-vcpkg-root>/scripts/buildsystems/vcpkg.cmake
+find_package(OpenGL REQUIRED)               # opengl32 (system)
+find_package(glfw3 CONFIG REQUIRED)         # window + input
+find_package(GLEW REQUIRED)                 # OpenGL function loader
+find_package(glm CONFIG REQUIRED)           # vector/matrix maths
+find_package(imgui CONFIG REQUIRED)         # GUI (with glfw + opengl3 backends)
+find_package(imguizmo CONFIG REQUIRED)      # matrix decompose helpers used by the GUI
+find_package(GDCM REQUIRED)                 # DICOM reading and pixel decoding
 include(${GDCM_USE_FILE})
-
-# download imguizmo
-FetchContent_Declare(
-    imguizmo_h
-    URL https://raw.githubusercontent.com/CedricGuillemet/ImGuizmo/master/src/ImGuizmo.h
-    DOWNLOAD_DIR ${DIR_LIBS}/imguizmo
-    DOWNLOAD_NO_EXTRACT TRUE
-)
-
-FetchContent_Declare(
-    imguizmo_cpp
-    URL https://raw.githubusercontent.com/CedricGuillemet/ImGuizmo/master/src/ImGuizmo.cpp
-    DOWNLOAD_DIR ${DIR_LIBS}/imguizmo
-    DOWNLOAD_NO_EXTRACT TRUE
-)
-
-FetchContent_MakeAvailable(imguizmo_h imguizmo_cpp)
 
 # Macro to map filters to folder structure for MSVC projects
 macro(GroupSources curdir)
@@ -69,13 +55,21 @@ ACG_SOURCES_APPEND(${DIR_SOURCES}/framework)
 ACG_SOURCES_APPEND(${DIR_SOURCES}/graphics)
 ACG_SOURCES_APPEND(${DIR_SOURCES}/dicom)
 
-ACG_SOURCES_APPEND(${DIR_LIBS}/imguizmo)
-
 add_executable(${PROJECT_NAME} ${ACG_SOURCES} ${ACG_HEADERS})
 
 target_include_directories(${PROJECT_NAME} PUBLIC ${DIR_SOURCES})
-# GDCM reads DICOM headers and decodes pixel data (src/dicom/)
-target_link_libraries(${PROJECT_NAME} PRIVATE gdcmMSFF)
+target_link_libraries(${PROJECT_NAME} PRIVATE
+    OpenGL::GL
+    glfw
+    GLEW::GLEW
+    glm::glm
+    imgui::imgui
+    imguizmo::imguizmo
+    gdcmMSFF)   # GDCM reads DICOM headers and decodes pixel data (src/dicom/)
+target_compile_definitions(${PROJECT_NAME} PRIVATE
+    GLM_ENABLE_EXPERIMENTAL
+    GLM_FORCE_QUAT_DATA_XYZW
+    GLM_FORCE_QUAT_CTOR_XYZW)
 
 set_property(DIRECTORY ${DIR_ROOT} PROPERTY VS_STARTUP_PROJECT ${PROJECT_NAME})
 set_property(TARGET ${PROJECT_NAME} PROPERTY CXX_STANDARD 20)
@@ -98,56 +92,6 @@ if(NOT UNIX)
         message(STATUS "32 bits detected")
     endif()
 endif(NOT UNIX)
-
-# glfw
-add_subdirectory(libraries/glfw)
-target_link_libraries(${PROJECT_NAME} PUBLIC glfw)
-set_property(TARGET glfw PROPERTY FOLDER "External/GLFW3")
-set_property(TARGET uninstall PROPERTY FOLDER "External/GLFW3")
-set_property(TARGET update_mappings PROPERTY FOLDER "External/GLFW3")
-
-# glew
-add_subdirectory(libraries/glew-cmake)
-add_definitions(-DGLEW_STATIC)
-target_link_libraries(${PROJECT_NAME} PRIVATE libglew_static)
-set_property(TARGET libglew_static PROPERTY FOLDER "External/libglew")
-set_property(TARGET libglew_shared PROPERTY FOLDER "External/libglew")
-
-# glm
-add_subdirectory(libraries/glm)
-
-target_compile_definitions(glm PUBLIC GLM_ENABLE_EXPERIMENTAL)
-target_compile_definitions(glm PUBLIC GLM_FORCE_QUAT_DATA_XYZW)
-target_compile_definitions(glm PUBLIC GLM_FORCE_QUAT_CTOR_XYZW)
-
-set_property(TARGET glm PROPERTY CXX_STANDARD 20)
-set_property(TARGET glm PROPERTY FOLDER "External/glm")
-target_link_libraries(${PROJECT_NAME} PUBLIC glm)
-
-# imgui
-add_library(imgui STATIC
-    ${DIR_LIBS}/imgui/imgui.cpp
-    ${DIR_LIBS}/imgui/imgui_demo.cpp
-    ${DIR_LIBS}/imgui/imgui_draw.cpp
-    ${DIR_LIBS}/imgui/imgui_widgets.cpp
-    ${DIR_LIBS}/imgui/imgui_tables.cpp
-    ${DIR_LIBS}/imgui/backends/imgui_impl_glfw.cpp
-    ${DIR_LIBS}/imgui/backends/imgui_impl_opengl3.cpp
-    ${DIR_LIBS}/imgui/imconfig.h
-    ${DIR_LIBS}/imgui/imgui.h
-    ${DIR_LIBS}/imgui/imgui_internal.h
-    ${DIR_LIBS}/imgui/imstb_rectpack.h
-    ${DIR_LIBS}/imgui/imstb_textedit.h
-    ${DIR_LIBS}/imgui/imstb_truetype.h
-)
-set_property(TARGET imgui PROPERTY CXX_STANDARD 20)
-target_link_libraries(imgui PUBLIC glfw libglew_static)
-target_include_directories(imgui PUBLIC ${DIR_LIBS}/imgui)
-target_link_libraries(${PROJECT_NAME} PUBLIC imgui)
-set_property(TARGET imgui PROPERTY FOLDER "External/imgui")
-
-# imguizmo
-target_include_directories(${PROJECT_NAME} PUBLIC ${DIR_LIBS}/imguizmo)
 
 message(STATUS "dir root: ${DIR_ROOT}")
 message(STATUS "bin root: ${CMAKE_BINARY_DIR}")

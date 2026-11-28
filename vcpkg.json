@@ -1,0 +1,17 @@
+{
+  "name": "acg-ct-volume-renderer",
+  "version-string": "0.1",
+  "description": "Direct volume rendering of CT data (Advanced Computer Graphics group project)",
+  "builtin-baseline": "99541cc939bf01ae3c42f928266d648f5acb88fd",
+  "dependencies": [
+    "gdcm",
+    "glew",
+    "glfw3",
+    "glm",
+    {
+      "name": "imgui",
+      "features": [ "glfw-binding", "opengl3-binding" ]
+    },
+    "imguizmo"
+  ]
+}

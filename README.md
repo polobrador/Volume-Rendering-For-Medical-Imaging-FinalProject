@@ -1,145 +1,56 @@
 # Advanced Computer Graphics
 
-## DICOM CT loading
+Direct volume rendering of medical CT data (DICOM), built on the course lab framework.
 
-**Cloning this repository does not install GDCM.** It is a required external dependency: CMake calls `find_package(GDCM REQUIRED)` and stops configuration if it cannot find a compatible GDCM development installation. Install GDCM before configuring (for example, `brew install gdcm` on macOS or `sudo apt install libgdcm-dev` on Debian/Ubuntu). On Windows, install a GDCM development package compatible with your compiler and architecture. If CMake cannot locate a custom installation, set `GDCM_DIR` to the directory containing `GDCMConfig.cmake`.
+## Build guide (Windows / Visual Studio)
 
-CMake downloads the small ImGuizmo source files during configuration, but it does not download or build GDCM. This is intentional: GDCM is a substantial native dependency, and relying on a preinstalled package avoids silently starting a lengthy, platform-specific dependency build.
+The build is only tested on Windows with Visual Studio 2022. Mac and Linux are not supported by the team.
+
+All libraries (GLFW, GLEW, GLM, Dear ImGui, ImGuizmo and GDCM) are installed automatically by **vcpkg** from `vcpkg.json` in the repository root, at the versions pinned there. Nothing has to be installed by hand except the tools below.
+
+### One-time setup
+
+1. Install **Visual Studio 2022 Community** from [here](https://visualstudio.microsoft.com/free-developer-offers/) with the workload **"Desktop development with C++"**.
+2. Install **CMake** (Windows x64 installer) from [here](https://cmake.org/download/) and choose **"Add CMake to PATH"**.
+3. Install **Git** from [here](https://git-scm.com/downloads/win).
+4. Install **vcpkg** once, in a short path without spaces (for example `C:\dev\vcpkg`):
+   ```console
+   git clone https://github.com/microsoft/vcpkg.git C:\dev\vcpkg
+   C:\dev\vcpkg\bootstrap-vcpkg.bat
+   ```
+   You don't need to run `vcpkg install`; CMake does that from `vcpkg.json`.
+
+### Clone and build
+
+```console
+git clone https://github.com/polobrador/Volume-Rendering-For-Medical-Imaging-FinalProject.git
+cd Volume-Rendering-For-Medical-Imaging-FinalProject
+cmake -S . -B build -G "Visual Studio 17 2022" -DCMAKE_TOOLCHAIN_FILE=<your-vcpkg-root>/scripts/buildsystems/vcpkg.cmake
+cmake --build build --config Debug
+```
+
+Replace `<your-vcpkg-root>` with your vcpkg folder, e.g. `C:/dev/vcpkg`.
+
+> [!Important]
+> **The first configure takes about 10–20 minutes**, because vcpkg downloads and compiles all dependencies (GDCM takes the longest). It may look stuck; let it finish. Later configures reuse vcpkg's binary cache and take seconds.
+
+You can also open `build/ACG.sln` in Visual Studio and build/debug from there; `ACG` is the startup project.
+
+### Run
+
+Run `ACG` with the **repository root as the working directory**, because it loads `res/...` with relative paths. Visual Studio is already configured for this. From a terminal:
+
+```console
+build\Debug\ACG.exe
+```
+
+CT test data goes in `res/DICOM/` (ignored by git, never commit it: DICOM files can contain patient information).
+
+### Troubleshooting
+
+- **"CMake: The C Compiler is not able to compile a simple test program"**: the project path is probably too long. Clone it into a shorter folder (for example `C:\dev\`) and try again.
+- **"Could not find a package configuration file provided by ..."**: the `-DCMAKE_TOOLCHAIN_FILE=...` argument is missing or points to the wrong folder. Delete the `build` folder and configure again with the correct vcpkg path.
+
+## Using the application
 
 The application's **DICOM CT Folder Inspection** panel accepts a folder path, searches it recursively, groups CT instances by Series Instance UID, acquisition number and temporal position, orders slices by patient-space position, and shows each group's geometry. Select an acquisition and slice to preview its 2D image; window center and width can be adjusted. Click **Assemble CPU volume** to decode and stack every slice of a geometry-validated acquisition in patient-space order. Then click **Upload 3D texture to GPU** to allocate a full-resolution `R32F` intensity texture with `GL_LINEAR` filtering and a separate `R8` pixel-padding mask. The panel checks the GPU's maximum 3D texture dimension and reports upload errors. After upload, **Render CT volume** switches the scene's volume material to the CT ray marcher (nothing is drawn before a CT volume is uploaded). CT intensity is mapped to density using the current window center and width. For example, `res/DICOM/.../series-000003` reports two acquisition groups (217 and 284 slices).
-
-## Build Guide:
- 
-Clone and initialize the repository (you can do it via [Git](https://git-scm.com/downloads/win) or using [GitHub Desktop](https://desktop.github.com/download/)):
-```
-git clone --recurse-submodules -j8 https://github.com/upf-gti/ACGFrameworkStudent.git
-```
-
-The framework provided is compatible with all operating systems.
-The steps for each platform are mandatory to be able to build the framework.
-The mandatory C++ IDEs are the following:
-
-* MS Visual Studio Community (Windows)
-* XCode (Mac)
-* Visual Studio Code (Linux, optional for other platforms)
-
-Detailed installation information can be seen below.
-
-## Windows
-
-MS Visual Studio Community can be downloaded from [here](https://visualstudio.microsoft.com/es/free-developer-offers/). Make sure you select **"Desktop Development with C++"**.
-
-In addition you need to install *CMake* which can be downloaded from [here](https://cmake.org/download/). Select "Windows x64 Installer" for the last version. Remember to set **"Add CMake to PATH"** when asked while installing, otherwhise you won't be able to call CMake from the terminal.
-
-Once you have all required open a Windows Terminal, go to the project folder and do this steps:
-```console
-mkdir build
-cd build
-cmake ..
-```
-
-This will generate a Visual Studio project inside the folder ``build/`` (.sln) that you can use to compile and debug the framework.
-
-### How to solve errors in Windows build
-
-> [!Caution]
-> CMake: The C Compiler is not able to compile a simple test program
-
-This may happens because the path of the project is too long. Try to clone the project in a less deep directory and build again. If the error persist, open the file CMakeLists.txt and add the following code in the second line of the file:
-```console
-set(CMAKE_TRY_COMPILE_TARGET_TYPE "STATIC_LIBRARY")
-```
-
-## Mac
-
-1. Install XCode (you may need to update MacOS version)
-2. Install Homebrew (to install the missing libraries). Open a terminal and run this command:
-```console
-/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
-```
-3. Install *CMake*:
-```console
-brew install cmake
-```
-
-#### Configure the project: <br>
-Open a MacOS Terminal, go to the project folder, and run:
-```console
-cd ACGFrameworkStudent
-mkdir build && cd build
-cmake .. -G "Xcode" -DCMAKE_POLICY_VERSION_MINIMUM="3.12"
-```
-
-Double click on the ``.xcodeproj`` Xcode project inside the ``build/`` folder.
-
-You are all set!
-
-### How to solve errors in Mac build
-#### *CMake* fails
-1. Run this command an try again:
-   ```console
-   sudo xcode-select --reset
-   ```
-
-#### Cannot find C/C++ compilers
-1. Find them using:
-   ```console
-   xcrun -find c++
-   xcrun -find cc
-   ```
-
-2. Then, try to build again (inside the build directory) specifying the paths:
-   ```console
-   cmake -D CMAKE_C_COMPILER="Path_of_C_compiler" -D CMAKE_CXX_COMPILER="Path_of_C++_compiler" -G Xcode ..
-   ```
-
-#### Xcode compilation error "AGL Framework not found"
-
-1. Open the "libraries/glew-cmake/CMakeLists.txt" file
-2. Comment/Delete lines 113 & 114
-   ```console
-   find_library(AGL_LIBRARY AGL REQUIRED)
-   list(APPEND LIBRARIES ${AGL_LIBRARY})
-   ```
-4. Execute the ``cmake`` command again
-
-
-## Linux
-
-Install *cmake* and needed libraries using this command:
-```console
-sudo apt install cmake
-sudo apt install build-essential
-sudo apt install -y libglu1-mesa-dev freeglut3-dev mesa-common-dev libgl1-mesa-dev
-```
-
-Once you have all required open a Linux Terminal, go to the project folder and do this steps:
-```console
-mkdir build && cd build
-cmake ..
-```
-
-This will generate a Makefile inside the folder ``build/`` that you can use to compile framework.
-
-Use ``make`` to compile. You can speed-up compilation using more threads with ``-j(num threads)``, for example: ``make -j8``.
-
-### Visual Studio Code (Linux, optional for other platforms)
-
-After installing all the libs for your platform, if you need a more light weight IDEs which can be used in any platform (included Linux), this is your better option.
-
-Visual Studio Code can be downloaded for each platform [here](https://code.visualstudio.com/download).
-
-#### Configuring VSCode
-
-After the VSCode and the requirements for each platform are installed **(the steps for each platform are mandatory!)**, the following extensions are needed to work with C++ code:
-
-```
-C/C++
-C/C++ Extension Pack
-C/C++ Themes
-Cmake Tools
-```
-
-Check [this link](https://gourav.io/blog/setup-vscode-to-run-debug-c-cpp-code) to learn how to debug the framework in Visual Studio Code.
-
-First, open the project folder where the CMakeLists.txt is located, then open the CMake tab on the left, configure and build the project.

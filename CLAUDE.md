@@ -37,22 +37,20 @@ pixel = background * exp( - sum_over_samples( sigma(HU) * stepSize ) )
 
 ## 3. Build and run
 
-Prerequisites (see `README.md` for full platform notes):
+Windows / Visual Studio 2022 only (Mac and Linux are not tested). Full teammate steps are in `README.md`.
 
-- CMake ≥ 3.9, a C++20 compiler (the team uses Visual Studio 2022 on Windows).
-- Libraries in `libraries/` (glfw, glew-cmake, glm, imgui). They are listed in `.gitmodules` but are **not** tracked by git (`libraries/*` is ignored), so `git submodule update --init --recursive` does not fetch them; each member currently has local copies. See cleanup step 3.
-- **GDCM must be installed separately** (CMake uses `find_package(GDCM REQUIRED)`). The team installs it through **vcpkg**: `vcpkg install gdcm:x64-windows`. CMake downloads the two ImGuizmo files itself.
+- Prerequisites: Visual Studio 2022 ("Desktop development with C++"), CMake, Git, and a local vcpkg clone (bootstrapped once).
+- **All dependencies come from the vcpkg manifest `vcpkg.json`** (manifest mode): glfw3, glew, glm, imgui (`glfw-binding`, `opengl3-binding`), imguizmo and gdcm. Versions are pinned by `builtin-baseline`. There is no `libraries/` folder, no submodule and no `vcpkg install` step. To add or change a dependency, edit `vcpkg.json` and the matching `find_package`/`target_link_libraries` lines in `CMakeLists.txt`.
+- The first configure builds all dependencies into `build/vcpkg_installed/` and takes about 10–20 min; later configures are fast (vcpkg binary cache).
 
-Configure and build (Windows, from the repo root; each member fills in their own vcpkg root):
+Configure and build from the repo root (each member fills in their own vcpkg root):
 
 ```console
-mkdir build
-cd build
-cmake .. -G "Visual Studio 17 2022" -DCMAKE_TOOLCHAIN_FILE=<your-vcpkg-root>/scripts/buildsystems/vcpkg.cmake
-cmake --build . --config Debug
+cmake -S . -B build -G "Visual Studio 17 2022" -DCMAKE_TOOLCHAIN_FILE=<your-vcpkg-root>/scripts/buildsystems/vcpkg.cmake
+cmake --build build --config Debug
 ```
 
-Target: `ACG`, the interactive application (startup project in the generated `build/ACG.sln`). The `src/dicom/` sources are compiled directly into it and it links GDCM (`gdcmMSFF`). With the vcpkg toolchain the GDCM DLLs are copied next to `ACG.exe` automatically.
+Target: `ACG`, the interactive application (startup project in the generated `build/ACG.sln`). All `src/` sources, including `src/dicom/`, are compiled directly into it. The vcpkg toolchain copies the dependency DLLs (GDCM, GLEW, …) next to `ACG.exe` automatically. ImGui backend headers are included without the `backends/` prefix (`"imgui_impl_glfw.h"`), because vcpkg installs them flat.
 
 Run:
 
@@ -79,7 +77,7 @@ There is no automated test suite; "testing" means building and checking behavior
 | Change log | `Agent_Timeline.md` | |
 | Code audit (2026-11-28) and agreed cleanup order | `docs/Copilot_Code_Audit.md` | |
 
-**Agreed cleanup order** (details in `docs/Copilot_Code_Audit.md`): 1) remove VDB (done 2026-11-28) · 2) remove report/CLI (done 2026-11-28) · 3) make the repository buildable from a fresh clone: glfw, glew, glm and imgui are ignored by git and are not real submodules; propose the simplest way (e.g. vcpkg, like GDCM) · 4) simplify the reader and rename it to `DicomLoader` · 5) padding as air · 6) physical units in the shader · 7) one-button GUI · 8) transfer function with an HU histogram · 9) optional extras.
+**Agreed cleanup order** (details in `docs/Copilot_Code_Audit.md`): 1) remove VDB (done 2026-11-28) · 2) remove report/CLI (done 2026-11-28) · 3) make the repository buildable from a fresh clone (done 2026-11-28: vcpkg manifest) · 4) simplify the reader and rename it to `DicomLoader` · 5) padding as air · 6) physical units in the shader · 7) one-button GUI · 8) transfer function with an HU histogram · 9) optional extras.
 
 ## 5. Standing rules
 
