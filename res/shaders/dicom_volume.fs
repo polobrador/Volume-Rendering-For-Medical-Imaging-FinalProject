@@ -15,8 +15,8 @@ uniform vec3 u_local_camera_position;
 uniform float u_step_size;
 uniform float u_window_center;
 uniform float u_window_width;
+// CT values in HU; padding outside the scan's field of view is already air (-1000 HU).
 uniform sampler3D u_volume_texture;
-uniform sampler3D u_padding_texture;
 
 out vec4 FragColor;
 
@@ -62,15 +62,12 @@ void main()
     {
         vec3 samplePosition = rayOrigin + rayMarch * rayDir;
         vec3 uvw = (samplePosition - u_aabb_min) / (u_aabb_max - u_aabb_min);
-        if (texture(u_padding_texture, uvw).r < 0.5)
-        {
-            float density = windowValue(texture(u_volume_texture, uvw).r);
-            opticalThickness += density * u_abs_coeff * stepSize;
-            // Once less than 1% of the background survives, further samples
-            // cannot visibly change the pixel.
-            if (opticalThickness > 4.6052) // -ln(0.01)
-                break;
-        }
+        float density = windowValue(texture(u_volume_texture, uvw).r);
+        opticalThickness += density * u_abs_coeff * stepSize;
+        // Once less than 1% of the background survives, further samples
+        // cannot visibly change the pixel.
+        if (opticalThickness > 4.6052) // -ln(0.01)
+            break;
         rayMarch += stepSize;
     }
 

@@ -37,7 +37,23 @@ struct DicomFolderInspection
 	size_t nonCtFiles = 0;
 };
 
-// One decoded 2D slice, in modality values (HU for CT).
+// Air is -1000 HU by definition of the Hounsfield scale. Pixel padding (the
+// area outside the scanner's circular reconstruction field of view) is
+// replaced by this value when a slice is decoded.
+constexpr float kAirHu = -1000.f;
+
+// Pixel Padding Value (0028,0120) and Pixel Padding Range Limit (0028,0121),
+// converted to HU (stored value x slope + intercept).
+struct DicomPaddingInfo
+{
+	bool hasPaddingValue = false;
+	double paddingValueHu = 0.0;
+	bool hasPaddingRange = false;
+	double paddingLimitHu = 0.0;
+};
+
+// One decoded 2D slice, in modality values (HU for CT). Padding pixels
+// already hold kAirHu.
 struct DicomSlicePixels
 {
 	unsigned int rows = 0;
@@ -46,7 +62,11 @@ struct DicomSlicePixels
 	double windowWidth = 0.0;
 	bool monochrome1 = false;
 	std::vector<float> modalityValues;
-	std::vector<unsigned char> paddingMask;
+	DicomPaddingInfo padding;
+	size_t paddingPixelCount = 0;      // pixels replaced by air
+	bool hasNonPaddingPixels = false;
+	double minimumValue = 0.0;         // value range of the non-padding pixels
+	double maximumValue = 0.0;
 };
 
 // The assembled 3D volume, stored as (column, row, slice) with column fastest.
@@ -60,11 +80,12 @@ struct DicomVolume
 	std::array<double, 3> sliceStepVectorMm{};
 	double rowSpacingMm = 0.0;
 	double columnSpacingMm = 0.0;
-	double minimumValue = 0.0;
+	double minimumValue = 0.0;         // value range of the non-padding voxels
 	double maximumValue = 0.0;
 	bool hasNonPaddingVoxels = false;
-	std::vector<float> modalityValues;
-	std::vector<unsigned char> paddingMask;
+	std::vector<float> modalityValues; // padding voxels already hold kAirHu
+	DicomPaddingInfo padding;          // taken from the first slice
+	size_t paddingVoxelCount = 0;      // voxels replaced by air
 };
 
 // Loads a CT series: scan a folder -> group slices into acquisitions -> sort

@@ -65,9 +65,9 @@ There is no automated test suite; "testing" means building and checking behavior
 | Stage | File(s) | Key functions |
 |---|---|---|
 | DICOM header reading, series/acquisition grouping, slice ordering, geometry validation | `src/dicom/dicom_loader.{h,cpp}` | `DicomLoader::inspectFolder` (internal: `SliceHeader`, `readSlice`, `sliceNormal`, `summarizeAcquisition`), structs `DicomAcquisitionSummary`, `DicomFolderInspection` |
-| Pixel decoding (8/16-bit monochrome, rescale → HU, padding mask) | `src/dicom/dicom_loader.cpp` | `DicomLoader::decodeMonochromeSlice`, struct `DicomSlicePixels` |
+| Pixel decoding (8/16-bit monochrome, rescale → HU, padding → air −1000 HU) | `src/dicom/dicom_loader.cpp` | `DicomLoader::decodeMonochromeSlice`, struct `DicomSlicePixels` |
 | Volume assembly on CPU (stack decoded slices in sorted order) | `src/dicom/dicom_loader.cpp` | `DicomLoader::assembleVolume`, struct `DicomVolume` |
-| GPU upload (`GL_R32F` volume + `GL_R8` padding mask, size checks) | `src/application.cpp` | `Application::uploadDicomVolumeTexture`, `releaseDicomVolumeTexture` |
+| GPU upload (`GL_R32F` volume of HU values, size checks) | `src/application.cpp` | `Application::uploadDicomVolumeTexture`, `releaseDicomVolumeTexture` |
 | Model matrix (DICOM orientation/spacing, LPS → scene rotation) | `src/application.cpp` | **Render CT volume** button code in `renderGUI` |
 | Rendering: material + uniforms | `src/graphics/material.{h,cpp}` | `VolumeMaterial` (`useDicomVolume`, `clearDicomVolume`; not drawn while no CT texture is set) |
 | Rendering: ray marcher | `res/shaders/basic.vs`, `res/shaders/dicom_volume.fs` | |
@@ -77,7 +77,7 @@ There is no automated test suite; "testing" means building and checking behavior
 | Change log | `Agent_Timeline.md` | |
 | Code audit (2026-11-28) and agreed cleanup order | `docs/Copilot_Code_Audit.md` | |
 
-**Agreed cleanup order** (details in `docs/Copilot_Code_Audit.md`): 1) remove VDB (done 2026-11-28) · 2) remove report/CLI (done 2026-11-28) · 3) make the repository buildable from a fresh clone (done 2026-11-28: vcpkg manifest) · 4) simplify the reader and rename it to `DicomLoader` (done 2026-11-28) · 5) padding as air · 6) physical units in the shader · 7) one-button GUI · 8) transfer function with an HU histogram · 9) optional extras.
+**Agreed cleanup order** (details in `docs/Copilot_Code_Audit.md`): 1) remove VDB (done 2026-11-28) · 2) remove report/CLI (done 2026-11-28) · 3) make the repository buildable from a fresh clone (done 2026-11-28: vcpkg manifest) · 4) simplify the reader and rename it to `DicomLoader` (done 2026-11-28) · 5) padding as air (done 2026-11-28) · 6) physical units in the shader · 7) one-button GUI · 8) transfer function with an HU histogram · 9) optional extras.
 
 ## 5. Standing rules
 

@@ -64,6 +64,8 @@ This file records project changes made with the coding agent and why they were m
 
 > **Note (added 2026-11-28):** the text report (`writeReport`) and the `DICOMMetadataReport` command-line tool described in the entries above were removed on 2026-11-28; see "Removing the text report and command-line tool (cleanup step 2)" below.
 
+> **Note (added 2026-11-28):** the padding mask described in the entries above (the separate `GL_R8` padding texture and the shader branch that skipped padding samples) was removed on 2026-11-28. Padding is now stored as air (−1000 HU); see "Pixel padding stored as air (cleanup step 5)" below.
+
 ## 2026-11-27
 
 ### Upright torso orientation for the CT volume
@@ -198,3 +200,31 @@ This file records project changes made with the coding agent and why they were m
   - Without the overflow checks, an absurdly large series (beyond 64-bit sizes) is no longer reported specially. A normal out-of-memory case is still reported through the `bad_alloc` catch.
   - The multi-frame error message no longer mentions "slice-preview step".
   - Padding handling is unchanged (cleanup step 5).
+
+### Pixel padding stored as air (cleanup step 5)
+
+- **Files:** `src/dicom/dicom_loader.h`, `src/dicom/dicom_loader.cpp`, `src/application.h`, `src/application.cpp`, `src/graphics/material.h`, `src/graphics/material.cpp`, `res/shaders/dicom_volume.fs`, `README.md`, `CLAUDE.md`.
+- **What changed:**
+  - **Decode:** `decodeMonochromeSlice` now writes **air (−1000 HU, constant `kAirHu`)** into every padding pixel, so the 2D preview and the 3D volume follow the same rule. The padding mask is gone everywhere: from `DicomSlicePixels`/`DicomVolume`, the `GL_R8` texture upload, the `u_padding_texture` uniform and the shader's skip branch.
+  - **Sign fix (audit 1.2):** for signed pixels, a Pixel Padding Value or Range Limit read as unsigned (> 32767) is converted back to its signed value (−65536).
+  - **GUI:** after **Assemble** the panel shows the files' Pixel Padding Value in HU and how many voxels were replaced by air. The CPU and GPU memory estimates are now 4 bytes per voxel instead of 5.
+- **Why:**
+  - **What pixel padding is:** a CT scanner reconstructs a circular field of view, but DICOM images are square. The pixels in the corners outside that circle were never measured. The scanner fills them with a special stored value, the Pixel Padding Value (0028,0120); in our data −2000 stored, which is −3024 HU after the rescale.
+  - **Why air:** these pixels contain no tissue. In absorption rendering (`background × exp(−Σ sigma × step)`) they should therefore not absorb, which is exactly how air behaves. Writing −1000 HU makes padding behave like air with no extra data, texture or shader code.
+  - **It also removes the edge halo:** linear texture filtering no longer blends tissue with −3024 HU at the edge of the field of view, so the faint halo there goes away.
+  - **Later:** the transfer function will give air sigma = 0, so padding automatically contributes nothing.
+- **Result on our data (old mask vs new air values, all 5 series):**
+  - The 4 assembled volumes are identical to the old ones everywhere except padding, where the value is now exactly −1000 HU.
+  - All four have Pixel Padding Value **−3024 HU** and no range limit.
+  - Replaced voxels: series-000003 acq. 1: 12,571,244 of 56,885,248 (22.1 %); series-000003 acq. 2: 16,452,688 of 74,448,896 (22.1 %); series-000004: 16,546,257 of 69,992,448 (23.6 %); series-000005: 10,875,540 of 51,118,080 (21.3 %).
+  - About 21–24 % is what the area outside a circle inscribed in a square predicts (1 − π/4 ≈ 21.5 %).
+  - The old code found exactly the same padding voxels, so the sign issue (audit 1.2) did not occur in these files. The fix stays as protection for files where GDCM reads the value as unsigned.
+- **How to test:**
+  - Run `ACG`, Inspect `series-000003`, then Assemble acquisition 1. The panel should show "Pixel Padding Value: -3024.0 HU" and "Voxels replaced by air (-1000 HU): 12571244 of 56885248 (22.1 %)".
+  - Upload and Render with the default window: the image should look the same as before, perhaps without a faint ring at the edge of the field of view.
+  - The 2D preview should look the same.
+- **Limitations:**
+  - Padding can no longer be distinguished from real air; both are −1000 HU.
+  - With a window wide enough to include −1000 HU (e.g. a lung window), the padding region now absorbs exactly like the air inside the scan, where before it was skipped.
+  - In a MONOCHROME1 preview, padding now shows like air instead of forced black.
+  - The padding value shown in the GUI is taken from the first slice only. A series whose slices use different padding values is still converted correctly per slice, but the GUI shows only the first value.

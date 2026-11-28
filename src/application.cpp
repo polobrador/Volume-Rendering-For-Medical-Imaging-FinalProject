@@ -173,8 +173,7 @@ void Application::renderGUI()
                 {
                     const double voxelCount = static_cast<double>(selected.rows) *
                         selected.columns * selected.sliceCount;
-                    const double estimatedMiB = voxelCount *
-                        (sizeof(float) + sizeof(unsigned char)) / (1024.0 * 1024.0);
+                    const double estimatedMiB = voxelCount * sizeof(float) / (1024.0 * 1024.0);
                     ImGui::Text("Full-resolution CPU memory estimate: %.1f MiB", estimatedMiB);
                     if (ImGui::Button("Assemble CPU volume"))
                     {
@@ -224,6 +223,23 @@ void Application::renderGUI()
                     else
                         ImGui::Text("The assembled volume contains only padding voxels.");
 
+                    // Pixel padding check (audit finding 1.2): padding outside the
+                    // scan's field of view has been replaced by air.
+                    const DicomPaddingInfo& padding = this->dicomVolume.padding;
+                    if (!padding.hasPaddingValue)
+                        ImGui::Text("Pixel Padding Value: none in these files");
+                    else if (padding.hasPaddingRange)
+                        ImGui::Text("Pixel Padding: %.1f to %.1f HU (from the first slice)",
+                            std::min(padding.paddingValueHu, padding.paddingLimitHu),
+                            std::max(padding.paddingValueHu, padding.paddingLimitHu));
+                    else
+                        ImGui::Text("Pixel Padding Value: %.1f HU (from the first slice)",
+                            padding.paddingValueHu);
+                    const size_t totalVoxels = this->dicomVolume.modalityValues.size();
+                    ImGui::Text("Voxels replaced by air (%.0f HU): %zu of %zu (%.1f %%)",
+                        kAirHu, this->dicomVolume.paddingVoxelCount, totalVoxels,
+                        totalVoxels > 0 ? 100.0 * this->dicomVolume.paddingVoxelCount / totalVoxels : 0.0);
+
                     GLint maximumTextureSize = 0;
                     glGetIntegerv(GL_MAX_3D_TEXTURE_SIZE, &maximumTextureSize);
                     const bool dimensionsFitGpu =
@@ -232,10 +248,9 @@ void Application::renderGUI()
                         this->dicomVolume.height <= static_cast<unsigned int>(maximumTextureSize) &&
                         this->dicomVolume.depth <= static_cast<unsigned int>(maximumTextureSize);
                     const double requiredGpuMiB =
-                        (static_cast<double>(this->dicomVolume.modalityValues.size()) *
-                            sizeof(float) + this->dicomVolume.paddingMask.size()) /
-                        (1024.0 * 1024.0);
-                    ImGui::Text("GPU texture estimate (R32F values + R8 padding mask): %.1f MiB",
+                        static_cast<double>(this->dicomVolume.modalityValues.size()) *
+                        sizeof(float) / (1024.0 * 1024.0);
+                    ImGui::Text("GPU texture estimate (R32F values): %.1f MiB",
                         requiredGpuMiB);
                     ImGui::Text("Maximum 3D texture dimension: %d", maximumTextureSize);
                     if (dimensionsFitGpu)
@@ -308,7 +323,6 @@ void Application::renderGUI()
                                 this->dicomVolume.depth });
                             this->volumeMaterial->useDicomVolume(
                                 this->dicomVolumeTexture,
-                                this->dicomPaddingTexture,
                                 this->dicomWindowCenter,
                                 this->dicomWindowWidth,
                                 2.f / static_cast<float>(maximumDimension));
@@ -451,8 +465,6 @@ void Application::updateDicomPreviewTexture()
 					(width - 1.0) + 0.5));
 		if (this->dicomSlicePixels.monochrome1)
 			normalized = 1.0 - normalized;
-		if (this->dicomSlicePixels.paddingMask[index])
-			normalized = 0.0;
 
 		const unsigned char gray = static_cast<unsigned char>(
 			std::clamp(std::lround(normalized * 255.0), 0L, 255L));
@@ -487,13 +499,11 @@ void Application::updateDicomPreviewTexture()
 
 void Application::releaseDicomVolumeTexture()
 {
-	// Stop the material from using the textures before deleting them.
+	// Stop the material from using the texture before deleting it.
 	if (this->volumeMaterial)
 		this->volumeMaterial->clearDicomVolume();
-	const GLuint textures[] = { this->dicomVolumeTexture, this->dicomPaddingTexture };
-	glDeleteTextures(2, textures);
+	glDeleteTextures(1, &this->dicomVolumeTexture);
 	this->dicomVolumeTexture = 0;
-	this->dicomPaddingTexture = 0;
 	this->dicomVolumeUploaded = false;
 	this->dicomGpuTextureMiB = 0.0;
 	this->dicomGpuTextureStatus.clear();
@@ -530,16 +540,15 @@ void Application::uploadDicomVolumeTexture()
 	}
 
 	this->releaseDicomVolumeTexture();
-	GLuint textures[2] = {};
-	glGenTextures(2, textures);
-	if (textures[0] == 0 || textures[1] == 0)
+	GLuint texture = 0;
+	glGenTextures(1, &texture);
+	if (texture == 0)
 	{
-		glDeleteTextures(2, textures);
-		this->dicomGpuTextureStatus = "OpenGL could not allocate texture objects for the CT volume and padding mask.";
+		this->dicomGpuTextureStatus = "OpenGL could not allocate a texture object for the CT volume.";
 		return;
 	}
 
-	glBindTexture(GL_TEXTURE_3D, textures[0]);
+	glBindTexture(GL_TEXTURE_3D, texture);
 	glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
 	glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
 	glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
@@ -553,39 +562,24 @@ void Application::uploadDicomVolumeTexture()
 		static_cast<GLsizei>(this->dicomVolume.height),
 		static_cast<GLsizei>(this->dicomVolume.depth),
 		0, GL_RED, GL_FLOAT, this->dicomVolume.modalityValues.data());
-	glBindTexture(GL_TEXTURE_3D, textures[1]);
-	glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-	glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-	glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-	glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-	glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_WRAP_R, GL_CLAMP_TO_EDGE);
-	glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_BASE_LEVEL, 0);
-	glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_MAX_LEVEL, 0);
-	glTexImage3D(GL_TEXTURE_3D, 0, GL_R8,
-		static_cast<GLsizei>(this->dicomVolume.width),
-		static_cast<GLsizei>(this->dicomVolume.height),
-		static_cast<GLsizei>(this->dicomVolume.depth),
-		0, GL_RED, GL_UNSIGNED_BYTE, this->dicomVolume.paddingMask.data());
 	glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
 	glBindTexture(GL_TEXTURE_3D, 0);
 
 	const GLenum uploadError = glGetError();
 	if (uploadError != GL_NO_ERROR)
 	{
-		glDeleteTextures(2, textures);
+		glDeleteTextures(1, &texture);
 		this->dicomGpuTextureStatus = uploadError == GL_OUT_OF_MEMORY
 			? "The GPU ran out of memory while allocating or uploading the full-resolution CT texture."
 			: "OpenGL reported an error while uploading the CT 3D texture.";
 		return;
 	}
 
-	this->dicomVolumeTexture = textures[0];
-	this->dicomPaddingTexture = textures[1];
+	this->dicomVolumeTexture = texture;
 	this->dicomVolumeUploaded = true;
 	this->dicomGpuTextureMiB =
-		(static_cast<double>(this->dicomVolume.modalityValues.size()) *
-			sizeof(float) + this->dicomVolume.paddingMask.size()) /
-		(1024.0 * 1024.0);
+		static_cast<double>(this->dicomVolume.modalityValues.size()) *
+		sizeof(float) / (1024.0 * 1024.0);
 	this->dicomGpuTextureStatus.clear();
 }
 

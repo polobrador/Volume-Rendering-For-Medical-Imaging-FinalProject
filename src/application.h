@@ -48,7 +48,6 @@ public:
 	std::string dicomGpuTextureStatus;
 	GLuint dicomPreviewTexture = 0;
 	GLuint dicomVolumeTexture = 0;
-	GLuint dicomPaddingTexture = 0;
 	bool dicomSliceReady = false;
 	bool dicomVolumeReady = false;
 	bool dicomVolumeUploaded = false;

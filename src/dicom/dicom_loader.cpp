@@ -562,17 +562,31 @@ bool DicomLoader::decodeMonochromeSlice(
 		parseComponents(tagValue(stringFilter, dataSet, gdcm::Tag(0x0028, 0x1050)));
 	const std::vector<double> widths =
 		parseComponents(tagValue(stringFilter, dataSet, gdcm::Tag(0x0028, 0x1051)));
-	const std::vector<double> paddingValues =
+	std::vector<double> paddingValues =
 		parseComponents(tagValue(stringFilter, dataSet, gdcm::Tag(0x0028, 0x0120)));
-	const std::vector<double> paddingLimits =
+	std::vector<double> paddingLimits =
 		parseComponents(tagValue(stringFilter, dataSet, gdcm::Tag(0x0028, 0x0121)));
+	// The padding tags have the ambiguous type "US or SS". For signed pixels a
+	// value read as unsigned 16-bit (e.g. 63536) is really negative (-2000).
+	if (pixelFormat.GetPixelRepresentation() == 1)
+	{
+		for (std::vector<double>* values : { &paddingValues, &paddingLimits })
+			for (double& value : *values)
+				if (value > 32767.0)
+					value -= 65536.0;
+	}
 
 	DicomSlicePixels decoded;
 	decoded.rows = rows;
 	decoded.columns = columns;
 	decoded.monochrome1 = photometric == "MONOCHROME1";
 	decoded.modalityValues.resize(pixelCount);
-	decoded.paddingMask.assign(pixelCount, 0);
+	decoded.padding.hasPaddingValue = !paddingValues.empty();
+	if (decoded.padding.hasPaddingValue)
+		decoded.padding.paddingValueHu = paddingValues.front() * slope + intercept;
+	decoded.padding.hasPaddingRange = !paddingValues.empty() && !paddingLimits.empty();
+	if (decoded.padding.hasPaddingRange)
+		decoded.padding.paddingLimitHu = paddingLimits.front() * slope + intercept;
 
 	// Only Bits Stored bits (ending at High Bit) are meaningful; signed pixels
 	// (Pixel Representation 1) are sign-extended from the top stored bit.
@@ -608,14 +622,25 @@ bool DicomLoader::decodeMonochromeSlice(
 			isPadding = storedValue >= lower && storedValue <= upper;
 		}
 
+		// Padding was never measured by the scanner (outside the circular field
+		// of view). Treating it as air means it does not absorb in the renderer.
+		if (isPadding)
+		{
+			decoded.modalityValues[index] = kAirHu;
+			++decoded.paddingPixelCount;
+			continue;
+		}
+
 		const double modalityValue = storedValue * slope + intercept;
 		decoded.modalityValues[index] = static_cast<float>(modalityValue);
-		decoded.paddingMask[index] = isPadding ? 1 : 0;
-		if (!isPadding)
-		{
-			minimumValue = std::min(minimumValue, modalityValue);
-			maximumValue = std::max(maximumValue, modalityValue);
-		}
+		minimumValue = std::min(minimumValue, modalityValue);
+		maximumValue = std::max(maximumValue, modalityValue);
+	}
+	decoded.hasNonPaddingPixels = minimumValue <= maximumValue;
+	if (decoded.hasNonPaddingPixels)
+	{
+		decoded.minimumValue = minimumValue;
+		decoded.maximumValue = maximumValue;
 	}
 
 	if (!centers.empty() && std::isfinite(centers.front()))
@@ -664,7 +689,6 @@ bool DicomLoader::assembleVolume(
 	try
 	{
 		assembled.modalityValues.reserve(voxelCount);
-		assembled.paddingMask.reserve(voxelCount);
 	}
 	catch (const std::bad_alloc&)
 	{
@@ -706,20 +730,18 @@ bool DicomLoader::assembleVolume(
 			return false;
 		}
 
-		for (size_t index = 0; index < sliceVoxelCount; ++index)
+		if (sliceIndex == 0)
+			assembled.padding = decoded.padding;
+		assembled.paddingVoxelCount += decoded.paddingPixelCount;
+		if (decoded.hasNonPaddingPixels)
 		{
-			if (!decoded.paddingMask[index])
-			{
-				minimumValue = std::min<double>(minimumValue, decoded.modalityValues[index]);
-				maximumValue = std::max<double>(maximumValue, decoded.modalityValues[index]);
-			}
+			minimumValue = std::min(minimumValue, decoded.minimumValue);
+			maximumValue = std::max(maximumValue, decoded.maximumValue);
 		}
 		try
 		{
 			assembled.modalityValues.insert(assembled.modalityValues.end(),
 				decoded.modalityValues.begin(), decoded.modalityValues.end());
-			assembled.paddingMask.insert(assembled.paddingMask.end(),
-				decoded.paddingMask.begin(), decoded.paddingMask.end());
 		}
 		catch (const std::bad_alloc&)
 		{

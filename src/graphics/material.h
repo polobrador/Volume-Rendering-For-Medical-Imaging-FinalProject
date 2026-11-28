@@ -30,14 +30,13 @@ public:
 	float abs_coeff = 0.5;
 	// 0 means no CT volume is loaded; the volume is then not drawn.
 	GLuint dicomIntensityTexture = 0;
-	GLuint dicomPaddingTexture = 0;
 	float dicomWindowCenter = 40.f;
 	float dicomWindowWidth = 350.f;
 	float dicomStepSize = 0.004f;
 
 	void setUniforms(Camera* camera, glm::mat4 model) override;
 	void render(Mesh* mesh, glm::mat4 model, Camera* camera) override;
-	void useDicomVolume(GLuint intensityTexture, GLuint paddingTexture,
+	void useDicomVolume(GLuint intensityTexture,
 		float windowCenter, float windowWidth, float stepSize);
 	void clearDicomVolume();
 

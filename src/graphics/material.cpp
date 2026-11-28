@@ -33,14 +33,10 @@ void VolumeMaterial::setUniforms(Camera* camera, glm::mat4 model)
 	this->shader->setUniform("u_local_camera_position", local_camera_pos);
 	this->shader->setUniform("u_step_size", this->dicomStepSize);
 	this->shader->setUniform("u_volume_texture", 0);
-	this->shader->setUniform("u_padding_texture", 1);
 	this->shader->setUniform("u_window_center", this->dicomWindowCenter);
 	this->shader->setUniform("u_window_width", this->dicomWindowWidth);
 	glActiveTexture(GL_TEXTURE0);
 	glBindTexture(GL_TEXTURE_3D, this->dicomIntensityTexture);
-	glActiveTexture(GL_TEXTURE1);
-	glBindTexture(GL_TEXTURE_3D, this->dicomPaddingTexture);
-	glActiveTexture(GL_TEXTURE0);
 }
 
 void VolumeMaterial::render(Mesh* mesh, glm::mat4 model, Camera* camera)
@@ -76,11 +72,10 @@ void VolumeMaterial::renderInMenu()
 	ImGui::SliderFloat("DICOM step size", &this->dicomStepSize, 0.001f, 0.1f);
 }
 
-void VolumeMaterial::useDicomVolume(GLuint intensityTexture, GLuint paddingTexture,
+void VolumeMaterial::useDicomVolume(GLuint intensityTexture,
 	float windowCenter, float windowWidth, float stepSize)
 {
 	this->dicomIntensityTexture = intensityTexture;
-	this->dicomPaddingTexture = paddingTexture;
 	this->dicomWindowCenter = windowCenter;
 	this->dicomWindowWidth = std::max(1.f, windowWidth);
 	this->dicomStepSize = stepSize;
@@ -89,7 +84,6 @@ void VolumeMaterial::useDicomVolume(GLuint intensityTexture, GLuint paddingTextu
 void VolumeMaterial::clearDicomVolume()
 {
 	this->dicomIntensityTexture = 0;
-	this->dicomPaddingTexture = 0;
 }
 
 FlatMaterial::FlatMaterial(glm::vec4 color)
