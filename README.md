@@ -53,7 +53,7 @@ CT test data goes in `res/DICOM/` (ignored by git, never commit it: DICOM files 
 
 ## Using the application
 
-The control panel has three sections:
+The window (1600 × 900) has two fixed panels with the 3D view between them: the **left panel** holds the title, the frame rate, **1. Data** and **2. Slice preview**; the **right panel** holds **3. Rendering** and a collapsed **View** section. Hover over a control for a short explanation. Errors are shown in red and warnings in orange, next to the control they concern.
 
 1. **Data**: enter a folder path and click **Inspect**. The folder is searched recursively; CT slices are grouped by Series Instance UID, acquisition number and temporal position, and sorted by patient-space position. Choose an acquisition and click **Load volume**. This decodes every slice to HU, uploads a full-resolution `R32F` 3D texture and displays the volume (the window freezes for a few seconds while it loads). Pixel padding (the area outside the scanner's circular field of view) is stored as air (−1000 HU). After loading, a short summary shows dimensions, voxel spacing, HU range, the padding value and how many voxels became air, and the GPU memory used. If a stage fails, the error says which one (assembly or GPU upload). For example, `res/DICOM/.../series-000003` has two acquisitions (217 and 284 slices).
 2. **Slice preview**: a slider to browse the 2D slices of the selected acquisition, and **Window center/width** (HU) for this 2D image only.
@@ -66,4 +66,4 @@ The control panel has three sections:
 
 After loading, the voxel data is kept only on the GPU (the CPU copy is freed after the histogram is computed), so to change the data, click **Load volume** again.
 
-Drag with the mouse to orbit the camera; scroll to zoom.
+Drag with the mouse to orbit the camera; scroll to zoom. In **3. Rendering**, **Reset camera** restores the start-up view (and zoom), and **Front**, **Side** and **Top** look at the patient from the front, from their left side, and from above the head (front of the patient at the top of the screen). **View** has the background colour, the floor grid and **Show bounding box** (the edges of the box the rays are marched through).

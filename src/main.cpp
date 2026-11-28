@@ -18,32 +18,10 @@ Application* Application::instance = nullptr;
 
 void renderGUI(GLFWwindow* window, Application* app) 
 {
-	ImGuiIO& io = ImGui::GetIO(); (void)io;
-	double xpos, ypos;
-	glfwGetCursorPos(window, &xpos, &ypos);
-    
 	assert(window);
 
-	{
-		ImGui::Begin("Controls");
-
-		ImGui::Text("Application average %.3f ms/frame (%.1f FPS)", 1000.0f / io.Framerate, io.Framerate);
-		if (ImGui::TreeNodeEx("Debugger")) {
-			ImGui::Checkbox("View wireframe", &app->flag_wireframe);
-			ImGui::Checkbox("View grid", &app->flag_grid);
-			if (ImGui::IsMousePosValid())
-				ImGui::Text("Mouse pos: (%g, %g)", xpos, ypos);
-			else
-				ImGui::Text("Mouse pos: <INVALID>");
-			ImGui::Text("Mouse down:");
-			for (int i = 0; i < IM_ARRAYSIZE(io.MouseDown); i++) if (ImGui::IsMouseDown(i)) { ImGui::SameLine(); ImGui::Text("b%d (%.02f secs)", i, io.MouseDownDuration[i]); }
-			ImGui::TreePop();
-		}
-
-		app->renderGUI();
-
-		ImGui::End();
-	}
+	// The application draws its own two side panels (data left, rendering right).
+	app->renderGUI();
 
 	// Rendering
 	ImGui::Render();
@@ -191,7 +169,9 @@ int main(void)
 	glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
 	glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
 
-	GLFWwindow* window = glfwCreateWindow(1600, 900, "Advanced Computer Graphics 25-26", nullptr, nullptr);
+	// 1600 x 900 fits a 1920 x 1080 screen with the taskbar. The em dash is written
+	// as UTF-8 bytes so the title is correct whatever the source file encoding.
+	GLFWwindow* window = glfwCreateWindow(1600, 900, "CT Volume Renderer \xE2\x80\x94 ACG 2026-27", nullptr, nullptr);
 	if (!window)
 	{
 		glfwTerminate();
@@ -227,6 +207,9 @@ int main(void)
 	ImGuiIO& io = ImGui::GetIO(); (void)io;
 	io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard; // enable keyboard controls
 	io.ConfigFlags |= ImGuiConfigFlags_NavEnableGamepad; // enable gamepad controls
+	// Do not save/restore panel positions (imgui.ini): every team member gets the
+	// same layout, which the application sets every frame anyway.
+	io.IniFilename = nullptr;
 	// Setup Dear ImGui style
 	ImGui::StyleColorsClassic();
 

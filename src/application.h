@@ -81,6 +81,12 @@ public:
 	void onWindowSize(int width, int height);
 
 private:
+	// Fixed side panels (pixels); the 3D view is rendered only between them.
+	static constexpr float kLeftPanelWidth = 380.f;
+	static constexpr float kRightPanelWidth = 420.f;
+
+	void renderViewSection();
+	void setCameraView(const glm::vec3& eye, const glm::vec3& up);
 	void renderDataSection();
 	void renderPreviewSection();
 	void renderRenderingSection();

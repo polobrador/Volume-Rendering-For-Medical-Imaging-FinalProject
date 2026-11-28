@@ -481,3 +481,56 @@ This file records project changes made with the coding agent and why they were m
   - **Same classification limits as X-ray mode:** tissues with similar HU share a class, and there are hard class edges and thin shells at boundaries.
   - **Opaque bone vs see-through soft tissue:** with one sigma per class (shared with X-ray mode), you can't make bone fully opaque while soft tissue stays clearly see-through. Soft tissue paths are about 6× longer than bone paths, while bone's sigma is only 8× higher. Scale 2.0 is a compromise; for a clean skeleton/vessel view use the **Bone + vessels** preset, which hides soft tissue. A separate per-class opacity would remove this limit but was not added.
   - **Not checked by running the app:** the visual tests 2–4.
+
+### GUI polish for the class demo (step 10)
+
+- **Files:** `src/application.h`, `src/application.cpp`, `src/main.cpp`, `README.md`, `CLAUDE.md`. No changes to `res/shaders/`, `src/graphics/transfer_function.*` or `src/dicom/`.
+- **What changed:**
+  - **Two fixed side panels** instead of one long "Controls" window:
+    - the **left panel** (380 px) holds the title "CT Volume Renderer", the frame rate, **1. Data** and **2. Slice preview**;
+    - the **right panel** (420 px) holds **3. Rendering** and a **View** section, collapsed by default;
+    - both are full height, pinned to the window edges and not movable.
+  - **3D view between the panels:** `Application::render()` calls `glViewport` on the area between the panels every frame and sets the camera's aspect ratio to that area. The volume is therefore centred in the free space and not stretched, and window resizes are handled automatically. `onWindowSize` no longer does anything.
+  - **Window:** 1600 × 900 (fits a 1920 × 1080 screen with the taskbar), titled **"CT Volume Renderer — ACG 2026-27"**. `imgui.ini` is switched off, so every team member sees the same layout.
+  - **Camera buttons** in 3. Rendering:
+    - **Reset camera**: the start-up view, eye (1, 1.5, 4); also resets the scroll-wheel zoom (FOV 60°);
+    - **Front**: eye (0, 0, 4), the patient faces the camera;
+    - **Side**: eye (4, 0, 0), the patient's left side;
+    - **Top**: eye (0, 4, 0), looking down from the head with up = +Z, so the front of the patient is at the top.
+    - The volume fits in −1..1, so distance 4 at 60° frames it with margin.
+  - **Consistent messages:** `showError` (red) and `showWarning` (orange) are used for every status line. Errors stay next to the control they belong to.
+  - **Tooltips** on: render mode, camera buttons, presets (one per button), class range, sigma, absorption scale, step size, Log scale, the 2D window, folder path, acquisition, Load volume and padding.
+  - **Shorter labels and alignment:**
+    - every widget ends 150 px before the panel edge, so labels form one column;
+    - long info lines wrap;
+    - "Window center (HU, 2D only)" became "Window center" with a tooltip, and the unit moved into the value ("40 HU");
+    - the loaded-volume summary sits under its own separator.
+- **Moved or removed framework controls:**
+
+  | Old control | What it did | Now |
+  |---|---|---|
+  | Debugger → Mouse pos / Mouse down | printed the cursor position and the held mouse buttons | removed (debug output) |
+  | Debugger → View wireframe | draws the edges of the proxy cube | View → **Show bounding box** |
+  | Debugger → View grid | floor grid | View → **Show grid** |
+  | Scene → Ambient light | colour used only by the framework's `StandardMaterial`; no scene node uses it, so it **had no effect** | removed from the GUI (the member stays because `StandardMaterial` still reads it) |
+  | Scene → Background color | colour the rays end on | View → **Background** |
+  | Scene → Camera (Eye / Center / Up / FOV / Near / Far) | raw camera numbers | replaced by Reset camera / Front / Side / Top |
+  | Scene → Volume Node → Model (position / rotation / scale) | edited the volume's model matrix | removed: **it was harmful**, because changing the scale there would desynchronise the model matrix from the local-to-mm matrix L (step 6) and silently break the mm units |
+  | Scene → Volume Node → Material | status text only | removed (the panels show the same information) |
+
+- **Why:** for the demo the window should look like a small medical viewer: data on the left, rendering on the right, the image in the middle, and no lab-framework leftovers. One long panel didn't fit 900 px of height once a volume was loaded (estimated ≈ 1000 px), and it covered part of the image.
+- **Screenshots** (to be added by the team):
+  - before: `docs/screenshots/gui_before.png`
+  - after, X-ray mode: `docs/screenshots/gui_after_xray.png`
+  - after, emission-absorption mode: `docs/screenshots/gui_after_emission.png`
+- **How to test:**
+  1. Start the app on a 1920 × 1080 screen: two panels and the grid in the middle; the title bar reads "CT Volume Renderer — ACG 2026-27".
+  2. Load series-000003. With 1. Data, 2. Slice preview and 3. Rendering open (View collapsed), **neither panel should need scrolling**. My estimates are left ≈ 520 px and right ≈ 460 px of the 900 px height; please confirm.
+  3. The volume should be centred between the panels and not stretched. Resize the window: it stays centred and in proportion.
+  4. Click Front, Side and Top, then Reset camera (also after zooming with the scroll wheel).
+  5. Hover the controls listed above for their tooltips.
+  6. Trigger an error (e.g. Inspect a wrong path): red text under the button. An overlapping range gives an orange warning.
+  7. In View: Background, Show grid and Show bounding box work.
+- **Limitations:**
+  - **Fixed panel widths:** on a window narrower than about 1000 px the 3D area becomes very small (its width is never less than 1 px).
+  - **Not visually checked:** the layout, the fit without scrolling and the em dash in the title were not checked on screen (build succeeded, app starts, and the window title was read back from the running process).

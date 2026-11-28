@@ -128,6 +128,20 @@ void Application::render()
     // Clear the window and the depth buffer
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
+    // Render the 3D view only into the area between the two GUI panels, with the
+    // camera's aspect ratio matching that area, so the volume is centred and not
+    // stretched. Recomputed every frame, so window resizes are handled too.
+    const ImGuiIO& io = ImGui::GetIO();
+    const int framebufferWidth = static_cast<int>(io.DisplaySize.x * io.DisplayFramebufferScale.x);
+    const int framebufferHeight = static_cast<int>(io.DisplaySize.y * io.DisplayFramebufferScale.y);
+    const int viewX = static_cast<int>(kLeftPanelWidth * io.DisplayFramebufferScale.x);
+    const int viewWidth = std::max(1, framebufferWidth - viewX -
+        static_cast<int>(kRightPanelWidth * io.DisplayFramebufferScale.x));
+    const int viewHeight = std::max(1, framebufferHeight);
+    glViewport(viewX, 0, viewWidth, viewHeight);
+    this->camera->setAspectRatio(viewWidth / static_cast<float>(viewHeight));
+    this->camera->updateProjectionMatrix();
+
     // Set flags
     glEnable(GL_DEPTH_TEST);
     glEnable(GL_CULL_FACE);
@@ -144,55 +158,111 @@ void Application::render()
 }
 
 // ---------------------------------------------------------------------------
-// DICOM GUI: three sections. Processing lives in the helper functions below.
+// GUI: two fixed side panels around the 3D view.
+//   left:  title, frame rate, 1. Data, 2. Slice preview
+//   right: 3. Rendering, View
+// Processing lives in the helper functions further below.
 // ---------------------------------------------------------------------------
+
+namespace
+{
+    // Consistent message colours: errors red, warnings orange.
+    void showError(const std::string& text)
+    {
+        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.f, 0.35f, 0.35f, 1.f));
+        ImGui::TextWrapped("%s", text.c_str());
+        ImGui::PopStyleColor();
+    }
+
+    void showWarning(const std::string& text)
+    {
+        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.f, 0.65f, 0.2f, 1.f));
+        ImGui::TextWrapped("%s", text.c_str());
+        ImGui::PopStyleColor();
+    }
+
+    // Short hover help for the previous widget.
+    void tooltip(const char* text)
+    {
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("%s", text);
+    }
+
+    // Starts a fixed, full-height side panel.
+    void beginSidePanel(const char* name, float x, float width)
+    {
+        const ImVec2 display = ImGui::GetIO().DisplaySize;
+        ImGui::SetNextWindowPos(ImVec2(x, 0.f), ImGuiCond_Always);
+        ImGui::SetNextWindowSize(ImVec2(width, display.y), ImGuiCond_Always);
+        ImGui::Begin(name, nullptr, ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize |
+            ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoTitleBar);
+        // Widgets end 150 px before the right edge, so all labels form one column.
+        ImGui::PushItemWidth(-150.f);
+    }
+
+    void endSidePanel()
+    {
+        ImGui::PopItemWidth();
+        ImGui::End();
+    }
+}
 
 void Application::renderGUI()
 {
+    const ImGuiIO& io = ImGui::GetIO();
+
+    beginSidePanel("Data panel", 0.f, kLeftPanelWidth);
+    ImGui::Text("CT Volume Renderer");
+    ImGui::TextDisabled("Direct volume rendering of CT data");
+    ImGui::TextDisabled("%.0f FPS (%.1f ms per frame)", io.Framerate, 1000.f / std::max(io.Framerate, 1.f));
+    ImGui::Separator();
     if (ImGui::CollapsingHeader("1. Data", ImGuiTreeNodeFlags_DefaultOpen))
         this->renderDataSection();
     if (ImGui::CollapsingHeader("2. Slice preview", ImGuiTreeNodeFlags_DefaultOpen))
         this->renderPreviewSection();
+    endSidePanel();
+
+    beginSidePanel("Rendering panel", io.DisplaySize.x - kRightPanelWidth, kRightPanelWidth);
     if (ImGui::CollapsingHeader("3. Rendering", ImGuiTreeNodeFlags_DefaultOpen))
         this->renderRenderingSection();
+    if (ImGui::CollapsingHeader("View"))   // collapsed by default
+        this->renderViewSection();
+    endSidePanel();
+}
 
-    if (ImGui::TreeNodeEx("Scene", ImGuiTreeNodeFlags_DefaultOpen))
-    {
-        ImGui::ColorEdit3("Ambient light", (float*)&this->ambient_light);
-        ImGui::ColorEdit3("Background color", (float*)&this->background_color);
+void Application::renderViewSection()
+{
+    ImGui::ColorEdit3("Background", &this->background_color.x);
+    tooltip("The colour every ray ends on. X-ray mode can only darken it.");
+    ImGui::Checkbox("Show grid", &this->flag_grid);
+    ImGui::SameLine();
+    ImGui::Checkbox("Show bounding box", &this->flag_wireframe);
+    tooltip("Edges of the proxy cube that the rays are marched through.");
+}
 
-        if (ImGui::TreeNode("Camera")) {
-            this->camera->renderInMenu();
-            ImGui::TreePop();
-        }
-
-        for (auto& node : this->node_list) {
-            if (ImGui::TreeNode(node->name.c_str())) {
-                node->renderInMenu();
-                ImGui::TreePop();
-            }
-        }
-        ImGui::TreePop();
-    }
+void Application::setCameraView(const glm::vec3& eye, const glm::vec3& up)
+{
+    // The volume is centred at the origin and fits in -1..1; at distance 4 with
+    // a 60 degree field of view it fills the 3D area with some margin.
+    this->camera->lookAt(eye, glm::vec3(0.f), up);
+    this->camera->fov = 60.f;   // also undo scroll-wheel zoom
+    this->camera->updateProjectionMatrix();
 }
 
 void Application::renderDataSection()
 {
-    const ImVec4 errorColor(1.f, 0.35f, 0.35f, 1.f);
-    const ImVec4 warningColor(1.f, 0.65f, 0.2f, 1.f);
-
     ImGui::InputText("Folder path", this->dicomFolderPath.data(), this->dicomFolderPath.size());
-    ImGui::SameLine();
+    tooltip("Folder with the DICOM files of one study; searched recursively.");
     if (ImGui::Button("Inspect"))
         this->inspectFolder();
     if (!this->folderStatus.empty())
-        ImGui::TextColored(errorColor, "%s", this->folderStatus.c_str());
+        showError(this->folderStatus);
 
     const std::vector<DicomAcquisitionSummary>& acquisitions = this->dicomFolderInspection.acquisitions;
     if (acquisitions.empty())
         return;
 
-    ImGui::Text("CT acquisition groups: %zu | unreadable files: %zu | non-CT files: %zu",
+    ImGui::TextWrapped("%zu CT acquisition(s), %zu unreadable file(s), %zu non-CT file(s)",
         acquisitions.size(), this->dicomFolderInspection.unreadableFiles,
         this->dicomFolderInspection.nonCtFiles);
 
@@ -202,24 +272,26 @@ void Application::renderDataSection()
     int selected = this->selectedDicomAcquisition;
     if (ImGui::Combo("Acquisition", &selected, labels.data(), static_cast<int>(labels.size())))
         this->selectAcquisition(selected);
+    tooltip("Slices are grouped by series, acquisition number and time point.");
 
     const DicomAcquisitionSummary& acquisition = acquisitions[this->selectedDicomAcquisition];
-    ImGui::Text("%u x %u x %zu slices, slice spacing %.2f mm, geometry ready: %s",
+    ImGui::TextWrapped("%u x %u x %zu slices, slice spacing %.2f mm, geometry ready: %s",
         acquisition.columns, acquisition.rows, acquisition.sliceCount,
         acquisition.meanSliceSpacingMm, acquisition.hasConsistentGeometry ? "yes" : "no");
     if (acquisition.duplicatePositionCount > 0)
-        ImGui::TextColored(warningColor, "Repeated slice positions: %zu", acquisition.duplicatePositionCount);
+        showWarning("Repeated slice positions: " + std::to_string(acquisition.duplicatePositionCount));
     if (acquisition.multiFrameInstanceCount > 0)
-        ImGui::TextColored(warningColor, "Multi-frame files (not supported): %zu", acquisition.multiFrameInstanceCount);
+        showWarning("Multi-frame files (not supported): " + std::to_string(acquisition.multiFrameInstanceCount));
 
     ImGui::BeginDisabled(!acquisition.hasConsistentGeometry);
     if (ImGui::Button("Load volume"))
         this->loadSelectedVolume();
     ImGui::EndDisabled();
+    tooltip("Decodes all slices to HU, uploads them to the GPU and shows the volume (takes a few seconds).");
     if (!acquisition.hasConsistentGeometry)
-        ImGui::TextWrapped("This acquisition cannot be loaded: its slices do not form a regular grid.");
+        showWarning("This acquisition cannot be loaded: its slices do not form a regular grid.");
     if (!this->loadStatus.empty())
-        ImGui::TextColored(errorColor, "%s", this->loadStatus.c_str());
+        showError(this->loadStatus);
 
     if (this->ctVolumeTexture == 0)
         return;
@@ -228,24 +300,25 @@ void Application::renderDataSection()
     const DicomVolume& v = this->dicomVolume;
     const double sliceSpacingMm = glm::length(glm::dvec3(
         v.sliceStepVectorMm[0], v.sliceStepVectorMm[1], v.sliceStepVectorMm[2]));
-    ImGui::Text("Loaded: %u x %u x %u voxels, spacing %.2f x %.2f x %.2f mm",
-        v.width, v.height, v.depth, v.columnSpacingMm, v.rowSpacingMm, sliceSpacingMm);
-    if (v.hasNonPaddingVoxels)
-        ImGui::Text("HU range (excluding padding): %.0f to %.0f", v.minimumValue, v.maximumValue);
     // From the dimensions: the voxel data itself was freed after upload.
     const size_t voxelCount = static_cast<size_t>(v.width) * v.height * v.depth;
     const double paddingPercent = voxelCount > 0 ? 100.0 * v.paddingVoxelCount / voxelCount : 0.0;
+    ImGui::SeparatorText("Loaded volume");
+    ImGui::Text("%u x %u x %u voxels", v.width, v.height, v.depth);
+    ImGui::Text("Spacing %.2f x %.2f x %.2f mm", v.columnSpacingMm, v.rowSpacingMm, sliceSpacingMm);
+    if (v.hasNonPaddingVoxels)
+        ImGui::Text("HU range %.0f to %.0f (excluding padding)", v.minimumValue, v.maximumValue);
     if (!v.padding.hasPaddingValue)
-        ImGui::Text("Padding: no Pixel Padding Value in these files");
+        ImGui::TextWrapped("Padding: no Pixel Padding Value in these files");
     else if (v.padding.hasPaddingRange)
-        ImGui::Text("Padding: %.0f to %.0f HU (first slice), %zu voxels (%.1f %%) replaced by air",
+        ImGui::TextWrapped("Padding %.0f to %.0f HU: %.1f %% of voxels replaced by air",
             std::min(v.padding.paddingValueHu, v.padding.paddingLimitHu),
-            std::max(v.padding.paddingValueHu, v.padding.paddingLimitHu),
-            v.paddingVoxelCount, paddingPercent);
+            std::max(v.padding.paddingValueHu, v.padding.paddingLimitHu), paddingPercent);
     else
-        ImGui::Text("Padding: %.0f HU (first slice), %zu voxels (%.1f %%) replaced by air",
-            v.padding.paddingValueHu, v.paddingVoxelCount, paddingPercent);
-    ImGui::Text("GPU memory: %.1f MiB (R32F)", voxelCount * sizeof(float) / (1024.0 * 1024.0));
+        ImGui::TextWrapped("Padding %.0f HU: %.1f %% of voxels replaced by air",
+            v.padding.paddingValueHu, paddingPercent);
+    tooltip("Pixels outside the scanner's circular field of view, stored as air (-1000 HU).");
+    ImGui::Text("GPU memory %.1f MiB (R32F)", voxelCount * sizeof(float) / (1024.0 * 1024.0));
 }
 
 void Application::renderPreviewSection()
@@ -261,21 +334,25 @@ void Application::renderPreviewSection()
     int slice = this->previewSliceIndex + 1;
     if (ImGui::SliderInt("Slice", &slice, 1, static_cast<int>(acquisition.orderedFiles.size())))
         this->loadPreviewSlice(slice - 1, false);   // keep the user's window (audit 1.4)
+    tooltip("Slices in spatial order (sorted along the slice normal).");
 
     // The window only affects this 2D preview; the 3D view uses the transfer function.
     bool windowChanged = false;
-    windowChanged |= ImGui::DragFloat("Window center (HU, 2D only)", &this->previewWindowCenter,
-        1.f, -2000.f, 4000.f, "%.0f", ImGuiSliderFlags_AlwaysClamp);
-    windowChanged |= ImGui::DragFloat("Window width (HU, 2D only)", &this->previewWindowWidth,
-        1.f, 1.f, 8000.f, "%.0f", ImGuiSliderFlags_AlwaysClamp);
+    windowChanged |= ImGui::DragFloat("Window center", &this->previewWindowCenter,
+        1.f, -2000.f, 4000.f, "%.0f HU", ImGuiSliderFlags_AlwaysClamp);
+    tooltip("2D preview only: the HU value shown as mid grey. The 3D view uses the transfer function.");
+    windowChanged |= ImGui::DragFloat("Window width", &this->previewWindowWidth,
+        1.f, 1.f, 8000.f, "%.0f HU", ImGuiSliderFlags_AlwaysClamp);
+    tooltip("2D preview only: the HU range mapped from black to white.");
     if (windowChanged)
         this->updatePreviewTexture();
 
     if (!this->previewStatus.empty())
-        ImGui::TextColored(ImVec4(1.f, 0.35f, 0.35f, 1.f), "%s", this->previewStatus.c_str());
+        showError(this->previewStatus);
     if (!this->previewReady)
         return;
 
+    // At most the panel width (about 360 px), so the left panel fits without scrolling.
     const float imageWidth = std::max(1.f, std::min(ImGui::GetContentRegionAvail().x,
         static_cast<float>(this->previewSlice.columns)));
     const float imageHeight = imageWidth * this->previewSlice.rows / this->previewSlice.columns;
@@ -287,7 +364,7 @@ void Application::renderRenderingSection()
     VolumeMaterial& material = *this->volumeMaterial;
 
     // Render mode. Switching sets the recommended background once; it can still
-    // be changed in the Scene panel afterwards.
+    // be changed in the View section afterwards.
     const char* modeNames[] = { "X-ray (absorption only)", "Emission-absorption (color, extra)" };
     int mode = static_cast<int>(material.renderMode);
     if (ImGui::Combo("Render mode", &mode, modeNames, IM_ARRAYSIZE(modeNames)))
@@ -297,27 +374,49 @@ void Application::renderRenderingSection()
             ? glm::vec3(1.f)      // X-ray: absorption can only darken a white "film"
             : glm::vec3(0.1f);    // emission-absorption: colours read best on dark grey
     }
+    tooltip("X-ray: sum of absorption along each ray, like a radiograph.\n"
+        "Emission-absorption: classes glow in their colour; nearer structures hide farther ones.");
     const bool colorMode = material.renderMode == VolumeMaterial::RenderMode::EmissionAbsorption;
 
+    // Camera views: the patient faces +Z (front), their left side is +X, the head is +Y.
+    if (ImGui::Button("Reset camera"))
+        this->setCameraView(glm::vec3(1.f, 1.5f, 4.f), glm::vec3(0.f, 1.f, 0.f));
+    tooltip("Start-up view (also undoes zoom).");
+    ImGui::SameLine();
+    if (ImGui::Button("Front"))
+        this->setCameraView(glm::vec3(0.f, 0.f, 4.f), glm::vec3(0.f, 1.f, 0.f));
+    tooltip("Look at the patient from the front.");
+    ImGui::SameLine();
+    if (ImGui::Button("Side"))
+        this->setCameraView(glm::vec3(4.f, 0.f, 0.f), glm::vec3(0.f, 1.f, 0.f));
+    tooltip("Look at the patient's left side.");
+    ImGui::SameLine();
+    if (ImGui::Button("Top"))
+        this->setCameraView(glm::vec3(0.f, 4.f, 0.f), glm::vec3(0.f, 0.f, 1.f));
+    tooltip("Look down from the head; the front of the patient is at the top of the screen.");
+
+    ImGui::SeparatorText("Transfer function");
     this->renderHuHistogram();
 
     // Presets set visibility + sigma (never the ranges or colours, except Reset to
     // defaults) and reset the current mode's absorption scale to its default.
-    struct PresetButton { const char* label; TransferFunctionPreset preset; };
+    struct PresetButton { const char* label; TransferFunctionPreset preset; const char* help; };
     const PresetButton presets[] = {
-        { "All tissues", TransferFunctionPreset::AllTissues },
-        { "Bone only", TransferFunctionPreset::BoneOnly },
-        { "Bone + vessels", TransferFunctionPreset::BoneAndVessels },
-        { "Lungs", TransferFunctionPreset::Lungs },
-        { "Organs / soft tissue", TransferFunctionPreset::OrgansSoftTissue },
-        { "Reset to defaults", TransferFunctionPreset::ResetToDefaults },
+        { "All tissues", TransferFunctionPreset::AllTissues, "Every class visible with its default sigma." },
+        { "Bone only", TransferFunctionPreset::BoneOnly, "Hide everything except bone." },
+        { "Bone + vessels", TransferFunctionPreset::BoneAndVessels, "Skeleton and contrast-filled vessels only." },
+        { "Lungs", TransferFunctionPreset::Lungs, "Lung tissue only; airways and vessels show as gaps." },
+        { "Organs / soft tissue", TransferFunctionPreset::OrgansSoftTissue, "Soft tissue and enhanced organs/vessels only." },
+        { "Reset to defaults", TransferFunctionPreset::ResetToDefaults, "Restore all classes (ranges, sigma, colours) and both absorption scales." },
     };
-    ImGui::Text("Presets:");
+    ImGui::Text("Presets");
     for (size_t index = 0; index < std::size(presets); ++index)
     {
         if (index % 3 != 0)
             ImGui::SameLine();
-        if (ImGui::Button(presets[index].label))
+        const bool clicked = ImGui::Button(presets[index].label);
+        tooltip(presets[index].help);
+        if (clicked)
         {
             applyPreset(presets[index].preset, material.tissueClasses);
             if (presets[index].preset == TransferFunctionPreset::ResetToDefaults)
@@ -335,7 +434,8 @@ void Application::renderRenderingSection()
 
     // Transfer function: each tissue class maps an HU range to sigma (per mm).
     // Any change marks the lookup texture dirty; it is rebuilt on the next draw.
-    ImGui::Text("Transfer function (sigma per mm; first matching class wins)");
+    ImGui::Text("Classes: visible, %srange (HU), sigma (per mm)", colorMode ? "colour, " : "");
+    tooltip("If ranges overlap, the class listed first wins.");
     for (size_t index = 0; index < material.tissueClasses.size(); ++index)
     {
         TissueClass& tissue = material.tissueClasses[index];
@@ -352,10 +452,12 @@ void Application::renderRenderingSection()
         ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x * 0.40f);
         material.transferFunctionDirty |= ImGui::DragIntRange2("##range", &tissue.minHu, &tissue.maxHu,
             1.f, kTransferFunctionMinHu, kTransferFunctionMaxHu, "%d", "%d HU", ImGuiSliderFlags_AlwaysClamp);
+        tooltip("HU range of this class (drag either end). Use the histogram valleys as boundaries.");
         ImGui::SameLine();
         ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x * 0.45f);
         material.transferFunctionDirty |= ImGui::SliderFloat(tissue.name.c_str(), &tissue.sigmaPerMm,
             0.0001f, 0.05f, "%.4f", ImGuiSliderFlags_Logarithmic);
+        tooltip("sigma: absorption per mm of this tissue. Higher = darker in X-ray, more opaque in emission-absorption.");
         ImGui::PopID();
     }
 
@@ -368,20 +470,26 @@ void Application::renderRenderingSection()
             const TissueClass& a = classes[first];
             const TissueClass& b = classes[second];
             if (a.visible && b.visible && a.minHu <= b.maxHu && b.minHu <= a.maxHu)
-                ImGui::TextColored(ImVec4(1.f, 0.65f, 0.2f, 1.f),
-                    "%s (%d..%d) and %s (%d..%d) overlap: %s wins (listed first)",
-                    a.name.c_str(), a.minHu, a.maxHu, b.name.c_str(), b.minHu, b.maxHu, a.name.c_str());
+                showWarning(a.name + " (" + std::to_string(a.minHu) + ".." + std::to_string(a.maxHu) + ") and " +
+                    b.name + " (" + std::to_string(b.minHu) + ".." + std::to_string(b.maxHu) + ") overlap: " +
+                    a.name + " wins (listed first)");
         }
     }
     if (!material.transferFunctionStatus.empty())
-        ImGui::TextColored(ImVec4(1.f, 0.35f, 0.35f, 1.f), "%s", material.transferFunctionStatus.c_str());
+        showError(material.transferFunctionStatus);
 
     // The scale is a shader uniform, so it needs no table rebuild. Each render
     // mode keeps its own value (defaults: X-ray 1.0, emission-absorption 2.0).
-    ImGui::SliderFloat(colorMode ? "Absorption scale (emission-absorption)" : "Absorption scale (X-ray)",
-        &material.currentAbsorptionScale(), 0.1f, 10.f, "%.2f", ImGuiSliderFlags_Logarithmic);
-    ImGui::SliderFloat("Step size (mm)", &material.stepMm, 0.05f, 5.f, "%.2f",
+    ImGui::SeparatorText("Ray marching");
+    ImGui::SliderFloat("Absorption scale", &material.currentAbsorptionScale(), 0.1f, 10.f, "%.2f",
         ImGuiSliderFlags_Logarithmic);
+    tooltip(colorMode
+        ? "Multiplies every class's sigma in emission-absorption mode (default 2.0).\nEach render mode keeps its own value."
+        : "Multiplies every class's sigma in X-ray mode (default 1.0).\nEach render mode keeps its own value.");
+    ImGui::SliderFloat("Step size", &material.stepMm, 0.05f, 5.f, "%.2f mm",
+        ImGuiSliderFlags_Logarithmic);
+    tooltip("Distance between samples along each ray, in mm. Smaller = more accurate but slower.\n"
+        "Reset to half the smallest voxel spacing on every Load volume.");
 }
 
 // HU histogram of the loaded volume, log count scale (air outnumbers bone by
@@ -408,6 +516,8 @@ void Application::renderHuHistogram()
     const int rangeEndHu = kTransferFunctionMinHu + (lastBin + 1) * kHistogramBinHu;     // exclusive
 
     ImGui::Checkbox("Log scale", &this->histogramLogScale);
+    tooltip("Log: small classes like bone stay visible next to the air peak.\n"
+        "Linear: the true proportions.");
     std::vector<float> heights(binCount);
     for (int i = 0; i < binCount; ++i)
     {
@@ -751,7 +861,6 @@ void Application::onScroll(double xOffset, double yOffset)
 
 void Application::onWindowSize(int width, int height)
 {
-    glViewport(0, 0, width, height);
-    this->camera->setAspectRatio(width / (float)height);
-    this->camera->updateProjectionMatrix();
+    // Nothing to do: render() sets the 3D viewport (between the two panels) and
+    // the camera's aspect ratio from the current size every frame.
 }
