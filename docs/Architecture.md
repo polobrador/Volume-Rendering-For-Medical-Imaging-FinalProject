@@ -4,7 +4,7 @@
 
 ## 1. What the program does
 
-The program loads a CT scan (a folder of DICOM files), turns it into a 3D grid of Hounsfield units (HU), and renders it with **direct volume rendering**: rays are marched through a 3D texture on the GPU. A **transfer function** made of five tissue classes (lung, fat, soft tissue, contrast vessels, bone) decides how strongly each HU value absorbs, so structures can be isolated by hiding classes. The main mode, agreed with our teacher, is an **X-ray (absorption-only)** projection. An extra **emission-absorption** mode gives every class a colour and composites front to back, so nearer structures hide farther ones.
+The program loads a CT scan (a folder of DICOM files), turns it into a 3D grid of Hounsfield units (HU), and renders it with **direct volume rendering**: rays are marched through a 3D texture on the GPU. A **transfer function** made of five tissue classes (lung, fat, soft tissue, contrast vessels, bone) decides how strongly each HU value absorbs, so structures can be isolated by hiding classes. The main mode, agreed with our teacher, is an **X-ray (absorption-only)** projection; in medical imaging an X-ray-like rendering computed from a CT volume is called a **DRR (digitally reconstructed radiograph)**. An extra **emission-absorption** mode gives every class a colour and composites front to back, so nearer structures hide farther ones.
 
 | X-ray mode (main) | Emission-absorption mode (extra) |
 |---|---|
@@ -127,7 +127,7 @@ Our rule was **simplicity first**: every team member must be able to explain eve
 | **Padding stored as air** (−1000 HU) instead of a separate mask texture | One rule, no extra texture or shader branch; air already has σ = 0. |
 | **Post-classification** (interpolate HU, then look up) | One lookup per sample; changing the transfer function never needs the 3D texture to be rebuilt. |
 | **1D lookup table, `GL_NEAREST`** | One texture fetch instead of a loop over classes; NEAREST gives exactly the class value with sharp edges (1 texel per HU, so linear filtering would add almost nothing). |
-| **Physical units (mm, σ per mm)** | The image doesn't depend on voxel shape, volume proportions, view direction or step size. |
+| **Physical units (mm, σ per mm)** | The image no longer has an *artificial* dependence on voxel shape, volume proportions or ray direction (it changes with direction only because the anatomy does). The step size affects only sampling accuracy, not the overall brightness. |
 | **Two shader files** with a small duplicated ray setup | GLSL has no `#include` in the framework, and its macro option puts `#define` before `#version`. ~30 duplicated lines, marked "SHARED CODE", are simpler than changing the shader loader. |
 | **One Load volume button, no threading** | One function, easy to follow. The UI freezes for a few seconds while loading, which we accept. |
 | **CPU copy freed after the histogram** | Saves ~220–300 MiB; nothing else needs it (the preview decodes its own slices). |
@@ -150,9 +150,9 @@ Our rule was **simplicity first**: every team member must be able to explain eve
 ## 6. Likely questions
 
 - **Why is X-ray mode not emission-absorption?**
-  X-ray mode models what a radiograph measures: X-rays are only *absorbed* on their way through the body (Beer-Lambert), and tissue does not emit light. It is the mode we agreed with our teacher; emission-absorption is an extra visualisation, not a physical model.
+  X-ray mode models what a radiograph measures: X-rays are only *absorbed* on their way through the body (Beer-Lambert), and tissue does not emit light. Computed from a CT volume, such an image is called a **DRR (digitally reconstructed radiograph)**. It is the mode we agreed with our teacher; emission-absorption is an extra visualisation, not a physical model.
 - **What is the difference between the two modes?**
-  X-ray *adds up* σ × step along the whole ray, and the order doesn't matter, so front and back count equally and a front view looks like a back view. Emission-absorption composites **front to back**: each sample is weighted by `(1 − A)`, the light still passing through what is in front, so near structures hide far ones and give a sense of depth.
+  X-ray *adds up* σ × step along the whole ray, and the order doesn't matter, so front and back count equally: a front view is the **mirror image** of the back view (the same sums, with left and right swapped). Emission-absorption composites **front to back**: each sample is weighted by `(1 − A)`, the light still passing through what is in front, so near structures hide far ones and give a sense of depth.
 - **Why does the step size not change the brightness?**
   Because we integrate in **millimetres**: each sample adds `σ × stepMm`. Halving the step doubles the number of samples but halves each contribution, so the sum (the integral of σ along the ray) stays the same; only sampling noise changes. Before we switched to mm (step 6), steps were in cube units and brightness depended on the view direction.
 - **Why can't you isolate the liver?**
@@ -160,7 +160,11 @@ Our rule was **simplicity first**: every team member must be able to explain eve
 - **What is post-classification?**
   We interpolate the HU value first (trilinear 3D texture) and then classify it with the lookup table. Pre-classification would classify voxels first and interpolate σ, which blurs class boundaries differently and needs a new 3D texture for every transfer-function change.
 - **Why the +0.5 in the texture coordinate?**
-  Texel centres are at `(i + 0.5) / N`. Without the offset each whole HU would sit on a texel *edge*, and `GL_NEAREST` could pick the neighbouring class.
+  Texel *i* covers `[i, i+1) / N` and its centre is at `(i + 0.5) / N`. The offset has two effects:
+  - **Rounding instead of truncating:** without it, `GL_NEAREST` picks texel `floor(HU + 1024)`, so a fractional HU is always rounded *down* (e.g. −0.3 → −1). With it, the texel is `floor(HU + 1024 + 0.5)`, the HU rounded to the nearest integer (−0.3 → 0).
+  - **No boundary ambiguity:** without it, every whole HU would sit exactly on the boundary between two texels, where tiny floating-point errors can select the neighbouring texel, and so possibly the neighbouring class. With it, whole HU values sit on texel centres.
+- **Doesn't emission-absorption need light sources?**
+  No. The "emission" is the colour the transfer function assigns to each tissue class, not light coming from a source. Neither mode has lights, shading or scattering: X-ray mode only absorbs, and emission-absorption absorbs and adds each class's colour.
 - **How do you know the slice order?**
   From Image Position projected onto the slice normal (row × column direction), not from file names or Instance Numbers, which are not guaranteed to be spatial.
 - **What is the padding and why air?**
