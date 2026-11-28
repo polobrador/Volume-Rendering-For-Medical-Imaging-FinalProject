@@ -47,6 +47,7 @@ public:
 	// requires clicking Load volume again.
 	DicomVolume dicomVolume;
 	std::vector<size_t> huHistogram;               // kHistogramBins counts; empty = no volume
+	bool histogramLogScale = true;                 // log10(1 + count) vs linear count
 	GLuint ctVolumeTexture = 0;                    // 0 = no volume loaded
 	std::string loadStatus;                        // Load volume error, names the failing stage
 	// 2. Slice preview.

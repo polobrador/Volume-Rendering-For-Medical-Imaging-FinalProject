@@ -397,3 +397,26 @@ This file records project changes made with the coding agent and why they were m
   - **Name-based presets:** presets find classes by name. They change only the five default classes and assume those names (names can't be edited).
   - **Reload to change data:** the CPU voxel data is freed after loading. Anything that needs the volume on the CPU again (e.g. a different histogram) requires **Load volume** again.
   - **Not tested here:** colour editing is not implemented (step 9, coloured X-ray). The GUI behaviour (plot, bands, dragging, buttons) was not checked by running the app; the build succeeded and the app starts.
+
+#### Polish (2026-11-28)
+
+- **Files:** `src/application.h/.cpp`, `src/graphics/transfer_function.cpp`, `README.md`, `CLAUDE.md`.
+- **Histogram x-axis = the volume's own HU range:** the plot now shows only the bins from the loaded volume's lowest to highest non-padding HU, instead of the full −1024..3071 table range. The class bands and the hover tooltip use the same mapping (`x = left + (HU − rangeStart) / (rangeEnd − rangeStart) × width`), and each band is clipped to the plotted range. The labels under the plot show the plotted range.
+  - **Where this helps on our data:** series-000003 acquisition 1 (−1024..1498) plots 158 of 256 bins, so its peaks are 1.6× wider; series-000004 (max 1669) plots 168 bins and series-000005 (max 2727) 234.
+  - **Where it doesn't:** series-000003 acquisition 2 reaches 3071 HU (at least one voxel at the top of the 12-bit range, e.g. metal or a clipped dense object), so it still spans the full range. A single extreme voxel is enough to stretch the axis.
+- **"Log scale" checkbox:** it switches between `log10(1 + count)` (default; small classes like bone stay visible next to the air peak) and the linear count (shows the true proportions: air and soft tissue dominate, and bone almost vanishes). The 16-HU bins are unchanged.
+- **Brighter-contrast defaults:** all default sigma values were multiplied by **3**. The ratios between classes are unchanged, and so is the global scale (still 1.0):
+
+  | Class | sigma (per mm) |
+  |---|---|
+  | Lung | 0.0003 |
+  | Fat | 0.0009 |
+  | Soft tissue | **0.0030** |
+  | Contrast vessels | 0.012 |
+  | Bone | 0.024 |
+
+  - **Why 3×:** for transmittance 0.5 through about 230 mm of soft tissue front to back, the optical thickness must be ln 2 ≈ 0.69, so sigma = 0.69 / 230 mm ≈ **0.0030/mm**, which is 3× the old 0.0010.
+  - **Resulting image:** soft tissue goes from 0.79 to **0.50** (mid grey). 40 mm of spine adds 0.96 → 0.19 next to it (dark); a 10 mm rib adds 0.24; a 25 mm aorta adds 0.30; 150 mm of lung adds only 0.045, so the lungs stay bright.
+  - **Preset values:** "All tissues" now copies visibility and sigma from `defaultTissueClasses()` (keeping the current HU ranges), so the default numbers exist in only one place. The other presets keep their own values and reasoning from above.
+  - **Superseded numbers:** the step 8a entry's default sigma values and its "0.79" reasoning are replaced by the values here.
+- **How to test:** load series-000003 acquisition 1. The histogram axis should read −1024 … about 1503 HU, with the bands still over the right peaks and the tooltip matching the bar under the mouse. Untick **Log scale** to see linear counts. The default view should now be noticeably darker (mid-grey body, dark spine). The build succeeded and the app starts; the GUI and the image were not checked by running the app.

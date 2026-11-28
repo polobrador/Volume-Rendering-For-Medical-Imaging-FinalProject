@@ -6,16 +6,17 @@
 std::vector<TissueClass> defaultTissueClasses()
 {
 	// sigma values (per mm) are chosen for visibility, not physical accuracy:
-	// ~230 mm of soft tissue front to back gives 0.23 optical thickness
-	// (transmittance 0.79, light grey); bone is exaggerated (8x soft tissue,
-	// physically about 2-2.5x) so the skeleton stands out clearly.
+	// ~230 mm of soft tissue front to back x 0.003/mm = 0.69 optical thickness
+	// -> transmittance exp(-0.69) = 0.50 (mid grey). The other classes keep the
+	// same ratios to soft tissue (lung 0.1x, fat 0.3x, vessels 4x, bone 8x);
+	// bone is exaggerated (physically about 2-2.5x) so the skeleton stands out.
 	return {
 		//  name               min HU  max HU  color (GUI bands only)        sigma/mm  visible
-		{ "Lung",              -900,   -500,   glm::vec3(0.9f, 0.7f, 0.7f), 0.0001f,  true },
-		{ "Fat",               -150,    -50,   glm::vec3(1.0f, 0.9f, 0.5f), 0.0003f,  true },
-		{ "Soft tissue",        -49,    149,   glm::vec3(0.9f, 0.5f, 0.4f), 0.0010f,  true },
-		{ "Contrast vessels",   150,    299,   glm::vec3(0.9f, 0.1f, 0.1f), 0.0040f,  true },
-		{ "Bone",               300,   3071,   glm::vec3(1.0f, 1.0f, 0.9f), 0.0080f,  true },
+		{ "Lung",              -900,   -500,   glm::vec3(0.9f, 0.7f, 0.7f), 0.0003f,  true },
+		{ "Fat",               -150,    -50,   glm::vec3(1.0f, 0.9f, 0.5f), 0.0009f,  true },
+		{ "Soft tissue",        -49,    149,   glm::vec3(0.9f, 0.5f, 0.4f), 0.0030f,  true },
+		{ "Contrast vessels",   150,    299,   glm::vec3(0.9f, 0.1f, 0.1f), 0.0120f,  true },
+		{ "Bone",               300,   3071,   glm::vec3(1.0f, 1.0f, 0.9f), 0.0240f,  true },
 	};
 }
 
@@ -93,11 +94,9 @@ void applyPreset(TransferFunctionPreset preset, std::vector<TissueClass>& classe
 		classes = defaultTissueClasses();   // also restores the HU ranges
 		break;
 	case TransferFunctionPreset::AllTissues:
-		setClass(classes, "Lung", true, 0.0001f);
-		setClass(classes, "Fat", true, 0.0003f);
-		setClass(classes, "Soft tissue", true, 0.0010f);
-		setClass(classes, "Contrast vessels", true, 0.0040f);
-		setClass(classes, "Bone", true, 0.0080f);
+		// Visibility and sigma of the defaults, but keep the current HU ranges.
+		for (const TissueClass& tissue : defaultTissueClasses())
+			setClass(classes, tissue.name.c_str(), tissue.visible, tissue.sigmaPerMm);
 		break;
 	case TransferFunctionPreset::BoneOnly:
 		hideAll(classes);

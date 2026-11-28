@@ -363,45 +363,67 @@ void Application::renderHuHistogram()
         return;
     }
 
-    std::vector<float> logCounts(this->huHistogram.size());
-    for (size_t bin = 0; bin < this->huHistogram.size(); ++bin)
-        logCounts[bin] = static_cast<float>(std::log10(1.0 + static_cast<double>(this->huHistogram[bin])));
-    ImGui::PlotHistogram("##huHistogram", logCounts.data(), static_cast<int>(logCounts.size()),
+    // Plot only the bins between the volume's own minimum and maximum HU
+    // (non-padding), so the tissue peaks get more width than over -1024..3071.
+    auto binOf = [](double hu) {
+        return std::clamp(static_cast<int>(std::floor((hu - kTransferFunctionMinHu) / kHistogramBinHu)),
+            0, kHistogramBins - 1);
+    };
+    const DicomVolume& v = this->dicomVolume;
+    const int firstBin = v.hasNonPaddingVoxels ? binOf(v.minimumValue) : 0;
+    const int lastBin = v.hasNonPaddingVoxels ? binOf(v.maximumValue) : kHistogramBins - 1;
+    const int binCount = lastBin - firstBin + 1;
+    const int rangeStartHu = kTransferFunctionMinHu + firstBin * kHistogramBinHu;        // inclusive
+    const int rangeEndHu = kTransferFunctionMinHu + (lastBin + 1) * kHistogramBinHu;     // exclusive
+
+    ImGui::Checkbox("Log scale", &this->histogramLogScale);
+    std::vector<float> heights(binCount);
+    for (int i = 0; i < binCount; ++i)
+    {
+        const double count = static_cast<double>(this->huHistogram[firstBin + i]);
+        heights[i] = static_cast<float>(this->histogramLogScale ? std::log10(1.0 + count) : count);
+    }
+    ImGui::PlotHistogram("##huHistogram", heights.data(), binCount,
         0, nullptr, 0.f, FLT_MAX, ImVec2(ImGui::GetContentRegionAvail().x, 110.f));
 
-    // The bars are drawn inside the frame minus its padding: map HU to x there.
+    // The bars are drawn inside the frame minus its padding: map HU to x there,
+    // with the same plotted range as the bars.
     const ImVec2 padding = ImGui::GetStyle().FramePadding;
     const ImVec2 plotMin(ImGui::GetItemRectMin().x + padding.x, ImGui::GetItemRectMin().y + padding.y);
     const ImVec2 plotMax(ImGui::GetItemRectMax().x - padding.x, ImGui::GetItemRectMax().y - padding.y);
     auto huToX = [&](float hu) {
-        return plotMin.x + (hu - kTransferFunctionMinHu) / kTransferFunctionEntries * (plotMax.x - plotMin.x);
+        return plotMin.x + (hu - rangeStartHu) / static_cast<float>(rangeEndHu - rangeStartHu) * (plotMax.x - plotMin.x);
     };
     ImDrawList* drawList = ImGui::GetWindowDrawList();
     for (const TissueClass& tissue : this->volumeMaterial->tissueClasses)
     {
-        if (!tissue.visible)
+        // Clip each band to the plotted range; skip classes entirely outside it.
+        const int bandStart = std::max(tissue.minHu, rangeStartHu);
+        const int bandEnd = std::min(tissue.maxHu + 1, rangeEndHu);
+        if (!tissue.visible || bandStart >= bandEnd)
             continue;
         const ImU32 color = IM_COL32(static_cast<int>(tissue.color.r * 255), static_cast<int>(tissue.color.g * 255),
             static_cast<int>(tissue.color.b * 255), 70);
-        drawList->AddRectFilled(ImVec2(huToX(static_cast<float>(tissue.minHu)), plotMin.y),
-            ImVec2(huToX(static_cast<float>(tissue.maxHu + 1)), plotMax.y), color);
+        drawList->AddRectFilled(ImVec2(huToX(static_cast<float>(bandStart)), plotMin.y),
+            ImVec2(huToX(static_cast<float>(bandEnd)), plotMax.y), color);
     }
 
     if (ImGui::IsItemHovered())
     {
         const float t = (ImGui::GetIO().MousePos.x - plotMin.x) / (plotMax.x - plotMin.x);
-        const int bin = std::clamp(static_cast<int>(t * kHistogramBins), 0, kHistogramBins - 1);
+        const int bin = firstBin + std::clamp(static_cast<int>(t * binCount), 0, binCount - 1);
         const int binMinHu = kTransferFunctionMinHu + bin * kHistogramBinHu;
         ImGui::SetTooltip("HU %d..%d: %zu voxels", binMinHu, binMinHu + kHistogramBinHu - 1, this->huHistogram[bin]);
     }
 
-    ImGui::Text("%d HU", kTransferFunctionMinHu);
+    ImGui::Text("%d HU", rangeStartHu);
     ImGui::SameLine();
-    const char* middle = "log count; bands = visible classes";
+    const char* middle = this->histogramLogScale ? "log count; bands = visible classes"
+                                                 : "linear count; bands = visible classes";
     ImGui::SetCursorPosX((ImGui::GetWindowContentRegionMax().x - ImGui::CalcTextSize(middle).x) * 0.5f);
     ImGui::TextDisabled("%s", middle);
     ImGui::SameLine();
-    const std::string right = std::to_string(kTransferFunctionMaxHu) + " HU";
+    const std::string right = std::to_string(rangeEndHu - 1) + " HU";
     ImGui::SetCursorPosX(ImGui::GetWindowContentRegionMax().x - ImGui::CalcTextSize(right.c_str()).x);
     ImGui::Text("%s", right.c_str());
 }
