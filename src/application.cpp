@@ -259,6 +259,15 @@ void Application::renderPreviewSection()
     if (ImGui::SliderInt("Slice", &slice, 1, static_cast<int>(acquisition.orderedFiles.size())))
         this->loadPreviewSlice(slice - 1, false);   // keep the user's window (audit 1.4)
 
+    // The window only affects this 2D preview; the 3D view uses the transfer function.
+    bool windowChanged = false;
+    windowChanged |= ImGui::DragFloat("Window center (HU, 2D only)", &this->previewWindowCenter,
+        1.f, -2000.f, 4000.f, "%.0f", ImGuiSliderFlags_AlwaysClamp);
+    windowChanged |= ImGui::DragFloat("Window width (HU, 2D only)", &this->previewWindowWidth,
+        1.f, 1.f, 8000.f, "%.0f", ImGuiSliderFlags_AlwaysClamp);
+    if (windowChanged)
+        this->updatePreviewTexture();
+
     if (!this->previewStatus.empty())
         ImGui::TextColored(ImVec4(1.f, 0.35f, 0.35f, 1.f), "%s", this->previewStatus.c_str());
     if (!this->previewReady)
@@ -273,17 +282,28 @@ void Application::renderPreviewSection()
 void Application::renderRenderingSection()
 {
     VolumeMaterial& material = *this->volumeMaterial;
-    // The window is used by both the 3D shader and the 2D preview, so a change
-    // only needs to refresh the preview texture; the shader reads it every frame.
-    bool windowChanged = false;
-    windowChanged |= ImGui::DragFloat("Window center (HU)", &material.windowCenter,
-        1.f, -2000.f, 4000.f, "%.0f", ImGuiSliderFlags_AlwaysClamp);
-    windowChanged |= ImGui::DragFloat("Window width (HU)", &material.windowWidth,
-        1.f, 1.f, 8000.f, "%.0f", ImGuiSliderFlags_AlwaysClamp);
-    if (windowChanged)
-        this->updatePreviewTexture();
 
-    ImGui::SliderFloat("Absorption (per mm)", &material.absorptionPerMm, 0.0001f, 0.05f, "%.4f",
+    // Transfer function: each tissue class maps an HU range to sigma (per mm).
+    // Any change marks the lookup texture dirty; it is rebuilt on the next draw.
+    ImGui::Text("Transfer function (sigma per mm; first matching class wins)");
+    for (size_t index = 0; index < material.tissueClasses.size(); ++index)
+    {
+        TissueClass& tissue = material.tissueClasses[index];
+        ImGui::PushID(static_cast<int>(index));
+        material.transferFunctionDirty |= ImGui::Checkbox("##visible", &tissue.visible);
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x * 0.45f);
+        material.transferFunctionDirty |= ImGui::SliderFloat(tissue.name.c_str(), &tissue.sigmaPerMm,
+            0.0001f, 0.05f, "%.4f", ImGuiSliderFlags_Logarithmic);
+        ImGui::SameLine();
+        ImGui::TextDisabled("%.0f..%.0f HU", tissue.minHu, tissue.maxHu);
+        ImGui::PopID();
+    }
+    if (!material.transferFunctionStatus.empty())
+        ImGui::TextColored(ImVec4(1.f, 0.35f, 0.35f, 1.f), "%s", material.transferFunctionStatus.c_str());
+
+    // The scale is a shader uniform, so it needs no table rebuild.
+    ImGui::SliderFloat("Global absorption scale", &material.globalAbsorptionScale, 0.1f, 10.f, "%.2f",
         ImGuiSliderFlags_Logarithmic);
     ImGui::SliderFloat("Step size (mm)", &material.stepMm, 0.05f, 5.f, "%.2f",
         ImGuiSliderFlags_Logarithmic);
@@ -434,8 +454,8 @@ void Application::loadPreviewSlice(int sliceIndex, bool resetWindowFromFile)
     if (resetWindowFromFile)
     {
         // Window Center/Width (0028,1050/1051) of the file, or its value range.
-        this->volumeMaterial->windowCenter = static_cast<float>(this->previewSlice.windowCenter);
-        this->volumeMaterial->windowWidth = std::max(1.f, static_cast<float>(this->previewSlice.windowWidth));
+        this->previewWindowCenter = static_cast<float>(this->previewSlice.windowCenter);
+        this->previewWindowWidth = std::max(1.f, static_cast<float>(this->previewSlice.windowWidth));
     }
     this->previewStatus.clear();
     this->previewReady = true;
@@ -450,8 +470,8 @@ void Application::updatePreviewTexture()
     // DICOM linear window: values below the window are black, above are white.
     const std::vector<float>& values = this->previewSlice.modalityValues;
     std::vector<unsigned char> rgba(values.size() * 4);
-    const double center = this->volumeMaterial->windowCenter;
-    const double width = std::max(1.0, static_cast<double>(this->volumeMaterial->windowWidth));
+    const double center = this->previewWindowCenter;
+    const double width = std::max(1.0, static_cast<double>(this->previewWindowWidth));
     const double lower = center - 0.5 - (width - 1.0) * 0.5;
     const double upper = center - 0.5 + (width - 1.0) * 0.5;
     for (size_t index = 0; index < values.size(); ++index)
@@ -499,6 +519,12 @@ Application::~Application()
     if (this->previewTexture != 0)
         glDeleteTextures(1, &this->previewTexture);
     this->resetDicomVolume();
+    // Delete the volume material while the GL context still exists, so it can
+    // release its transfer function texture.
+    if (this->volumeNode)
+        this->volumeNode->material = nullptr;
+    delete this->volumeMaterial;
+    this->volumeMaterial = nullptr;
 }
 
 // keycodes: https://www.glfw.org/docs/3.3/group__keys.html

@@ -7,11 +7,11 @@
 //     pixel = background * exp(-sum(sigma * stepLengthMm))
 // All lengths in that sum are in millimetres of patient space, so the result
 // does not depend on the voxel shape, the volume's proportions or the view direction.
+// sigma comes from the transfer function: a 1D lookup texture HU -> sigma (per mm).
 
 in vec3 v_position;
 
 uniform vec3 u_background_color;
-uniform float u_absorption_per_mm;   // sigma for density 1, in 1/mm
 uniform vec3 u_aabb_min;
 uniform vec3 u_aabb_max;
 uniform vec3 u_local_camera_position;
@@ -21,10 +21,13 @@ uniform float u_step_mm;             // ray step length in mm
 uniform vec3 u_half_axis_x_mm;
 uniform vec3 u_half_axis_y_mm;
 uniform vec3 u_half_axis_z_mm;
-uniform float u_window_center;
-uniform float u_window_width;
 // CT values in HU; padding outside the scan's field of view is already air (-1000 HU).
 uniform sampler3D u_volume_texture;
+// Transfer function: texel i holds sigma (per mm) for HU = u_tf_min_hu + i.
+uniform sampler1D u_transfer_function;
+uniform float u_tf_min_hu;           // -1024
+uniform float u_tf_entries;          // 4096
+uniform float u_global_absorption_scale;
 
 out vec4 FragColor;
 
@@ -37,19 +40,13 @@ vec2 intersectAABB(vec3 rayOrigin, vec3 rayDir, vec3 boxMin, vec3 boxMax)
     return vec2(max(max(t1.x, t1.y), t1.z), min(min(t2.x, t2.y), t2.z));
 }
 
-float windowValue(float value)
+// HU -> sigma (per mm). The +0.5 puts each whole HU on the centre of its texel
+// (texel i spans [i, i+1) / entries); with NEAREST filtering this rounds HU to
+// the nearest integer. Values outside -1024..3071 clamp to the end texels.
+float sigmaForHu(float hu)
 {
-    float width = max(u_window_width, 1.0);
-    if (width <= 1.0)
-        return value <= u_window_center - 0.5 ? 0.0 : 1.0;
-
-    float lower = u_window_center - 0.5 - (width - 1.0) * 0.5;
-    float upper = u_window_center - 0.5 + (width - 1.0) * 0.5;
-    if (value <= lower)
-        return 0.0;
-    if (value > upper)
-        return 1.0;
-    return (value - (u_window_center - 0.5)) / (width - 1.0) + 0.5;
+    float u = (hu - u_tf_min_hu + 0.5) / u_tf_entries;
+    return texture(u_transfer_function, u).r * u_global_absorption_scale;
 }
 
 void main()
@@ -75,8 +72,10 @@ void main()
     {
         vec3 samplePosition = rayOrigin + rayMarch * rayDir;
         vec3 uvw = (samplePosition - u_aabb_min) / (u_aabb_max - u_aabb_min);
-        float density = windowValue(texture(u_volume_texture, uvw).r);
-        opticalThickness += density * u_absorption_per_mm * stepMm;
+        // Post-classification: the HU value is interpolated first (trilinear
+        // GL_LINEAR 3D texture), then classified by the transfer function.
+        float hu = texture(u_volume_texture, uvw).r;
+        opticalThickness += sigmaForHu(hu) * stepMm;
         // Once less than 1% of the background survives, further samples
         // cannot visibly change the pixel.
         if (opticalThickness > 4.6052) // -ln(0.01)

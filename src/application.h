@@ -51,7 +51,11 @@ public:
 	int previewSliceIndex = 0;
 	bool previewReady = false;
 	std::string previewStatus;
-	// 3. Rendering: window, absorption and step live in VolumeMaterial.
+	// Display window in HU, used ONLY by the 2D preview (the 3D view uses the
+	// transfer function). Reset from the DICOM tags when a new acquisition is selected.
+	float previewWindowCenter = 40.f;
+	float previewWindowWidth = 350.f;
+	// 3. Rendering: transfer function, absorption scale and step live in VolumeMaterial.
 
 	void init(GLFWwindow* window);
 	void update(float dt);

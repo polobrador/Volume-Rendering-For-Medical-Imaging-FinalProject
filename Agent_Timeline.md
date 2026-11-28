@@ -288,3 +288,51 @@ This file records project changes made with the coding agent and why they were m
   - Each load resets the step size to half the smallest voxel spacing; the window and absorption are kept.
   - The CPU copy of the volume stays in memory after upload (about 200–300 MiB for our series), on purpose: step 8 needs it for the HU histogram.
   - Not checked by running the app: the GUI behaviour above. The build succeeded and the app starts with the shader compiled.
+
+### Transfer function: HU → sigma lookup table (step 8a, core feature)
+
+- **Files:** `src/graphics/transfer_function.h/.cpp` (new), `src/graphics/material.h/.cpp`, `res/shaders/dicom_volume.fs`, `src/application.h/.cpp`, `README.md`, `CLAUDE.md`.
+- **What changed:**
+  - **Data:** a list of `TissueClass` (name, HU min/max, colour, sigma per mm, visible) with defaults for a contrast-enhanced torso CT:
+
+    | Class | HU range | Default sigma |
+    |---|---|---|
+    | Lung | −900..−500 | 0.0001/mm |
+    | Fat | −150..−50 | 0.0003/mm |
+    | Soft tissue | −49..149 | 0.0010/mm |
+    | Contrast vessels | 150..299 | 0.0040/mm |
+    | Bone | 300..3071 | 0.0080/mm |
+
+    Air (below −900) and −499..−151 get sigma 0. The colour is stored but not used yet; it is for a later coloured X-ray step.
+  - **Table:** `buildLookupTable()` turns the classes into 4096 values, one per HU from −1024 to 3071. Each value is the sigma of the first visible class covering that HU, else 0.
+  - **Texture:** `VolumeMaterial` uploads the table as a 1D `GL_R32F` texture (`GL_NEAREST`, clamp-to-edge). It rebuilds the table only when a class changed (a dirty flag), releases the texture in its destructor, and reports upload errors in the GUI.
+  - **Shader:** the windowed density and the window uniforms are gone. Each sample now does `sigma = lookup(HU) × u_global_absorption_scale` and `opticalThickness += sigma × stepMm`. Ray setup, the mm step, early termination and Beer-Lambert are unchanged.
+  - **Window:** window center/width moved to the 2D preview only (`Application::previewWindowCenter/Width`, controls in section 2). Its formula and its reset-on-new-acquisition behaviour are unchanged.
+  - **GUI (section 3):** per class, a visible checkbox and a logarithmic sigma slider (`%.4f`), with the HU range shown as text. Below them, a global absorption scale (default 1.0, logarithmic 0.1–10) and the step size.
+- **Concepts (for the presentation):**
+  - **What the transfer function is here:** a function from CT value to absorption, `sigma(HU)` in 1/mm. CT measures how strongly each voxel attenuates X-rays, in Hounsfield units. The transfer function decides how strongly each tissue type *should* absorb in our rendering, and that choice is what makes structures visible or invisible.
+  - **Why a lookup table:** the shader evaluates `sigma(HU)` hundreds of times per pixel. Looping over the class list on the GPU would be slow and awkward. Precomputing one value per HU on the CPU turns it into one texture fetch, and the GPU only has to be told when the classes change.
+  - **HU → texture coordinate:** `u = (HU − (−1024) + 0.5) / 4096`. Texel `i` covers `u ∈ [i/4096, (i+1)/4096)` and its centre is at `(i + 0.5)/4096`. The `+0.5` puts each whole HU exactly on its texel's centre, so `GL_NEAREST` returns the texel of the HU rounded to the nearest integer. Values outside −1024..3071 clamp to the first or last texel (air → 0, very dense bone/metal → bone).
+  - **Where the lookup happens:** inside the ray-marching loop, once per sample: read HU from the 3D texture → look up sigma → `opticalThickness += sigma × stepMm`. At the end, `pixel = background × exp(−opticalThickness)`.
+  - **Post-classification:** the 3D texture uses trilinear filtering, so each sample first gets an *interpolated HU* between the 8 nearest voxels, and only then is it classified. The alternative (classifying each voxel first, then interpolating sigma) blurs class boundaries differently and needs a texture rebuild for every transfer-function change.
+  - **Structure isolation:** unticking a class writes sigma 0 for its HU range, so those voxels no longer absorb and the remaining structures show through. For example, hiding Fat and Soft tissue leaves only vessels and bone.
+- **Default sigma values (path-length reasoning):**
+  - **Soft tissue:** about 230 mm front to back × 0.001/mm = 0.23 optical thickness → transmittance e^−0.23 ≈ 0.79 (light grey), close to the previous image.
+  - **Spine:** about 40 mm of bone adds 0.008 × 40 = 0.32 → 0.58 instead of 0.79, clearly darker. A 10 mm rib adds 0.08.
+  - **Aorta:** about 25 mm of contrast adds 0.10.
+  - **Lung and fat:** almost transparent (0.015 for 150 mm of lung, 0.009 for 30 mm of subcutaneous fat).
+  - **Not physical:** bone is 8× soft tissue on purpose, so the skeleton stands out. Physically, bone attenuates only about 2–2.5× more at diagnostic X-ray energies.
+- **How to test:**
+  1. Load a volume with all classes visible: it should look similar to before (light grey body), with bone and vessels clearly darker than soft tissue.
+  2. Untick **Fat** and **Soft tissue**: only the skeleton and the contrast-filled vessels remain.
+  3. Leave only **Bone** visible: only the skeleton remains.
+  4. Untick all classes: the volume disappears and only the white background is left.
+  - Also: move a class's sigma slider (that class gets lighter or darker) and the global scale (everything gets lighter or darker). Moving the 2D window should change only the slice preview, not the 3D view.
+  - Verified 2026-11-28 with a throwaway program: the table and the shader's coordinate formula (simulated with NEAREST) give the expected sigma at every class boundary (−901/−900, −500/−499, −151/−150, −50/−49, 149/150, 299/300, and 3071/5000 clamped). Fractional HU round to the nearest integer (−49.6 → −50 → Fat). Hiding Fat and Soft tissue gives sigma 0 at −100 and 40 HU while vessels and bone keep theirs.
+- **Limitations:**
+  - **Similar HU cannot be separated:** organs with similar HU land in the same class. Liver, spleen, kidney and muscle are all "Soft tissue".
+  - **The 150 HU boundary is approximate:** contrast-enhanced organs (liver, spleen, kidneys, about 100–150 HU) and contrast vessels overlap in reality, so a strongly enhancing organ can partly count as "vessel" and a weakly filled vessel as soft tissue.
+  - **Banding:** class edges are hard steps in sigma, so smooth HU gradients can show visible bands.
+  - **Thin shells at boundaries:** trilinear interpolation between very different tissues passes through the HU values in between. For example, bone (≈ 700 HU) next to fat (≈ −100 HU) gives samples at about 40–300 HU at the boundary, so a thin shell classified as soft tissue or contrast can appear around bones.
+  - **Ranges are fixed** in the code for now (editing, a histogram and presets come in step 8b).
+  - Not checked by running the app: the visual tests above. The build succeeded and the shader compiles at startup.

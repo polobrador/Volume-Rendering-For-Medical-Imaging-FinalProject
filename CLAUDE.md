@@ -22,7 +22,7 @@ pixel = background * exp( - sum_over_samples( sigma(HU) * stepSize ) )
 ### The transfer function is the core of the project
 
 - A small list of **tissue classes**, each with: `name`, `HU min`, `HU max`, `color`, `absorption coefficient (sigma)`, `visible`.
-- The CPU converts this list into a **1D lookup texture** (HU range → color + sigma). The shader samples the volume, maps HU to a texture coordinate and reads sigma (and color) from the lookup.
+- The CPU converts this list into a **1D lookup texture** (`buildLookupTable`, 4096 entries for HU −1024…3071, `GL_R32F`, `GL_NEAREST`, clamp-to-edge). The shader samples the volume (trilinear HU, post-classification), maps HU to `u = (HU + 1024 + 0.5) / 4096` and reads sigma (per mm). Colour is stored per class but not used yet. If class ranges overlap, the first visible class in the list wins.
 - **Structure isolation = toggling class visibility**: a hidden class writes `sigma = 0` into the lookup, so it no longer absorbs.
 
 ### Later extra mode: emission-absorption
@@ -33,7 +33,7 @@ pixel = background * exp( - sum_over_samples( sigma(HU) * stepSize ) )
 
 ### Current state vs. target (as of 2026-11-28)
 
-- `res/shaders/dicom_volume.fs` does absorption-only ray marching in **physical units**: the step length is in mm of patient space (`u_step_mm`) and sigma is in 1/mm (`u_absorption_per_mm`); the local-to-mm matrix L is built from the same half-axis vectors as the volume model matrix (`buildVolumeModelMatrix` in `application.cpp`). Density still comes from the **window center/width** mapping (0..1) times that single sigma, not yet from a transfer function. Replacing that with the 1D lookup texture is the next main step; its sigma values must be per mm.
+- **Implemented (2026-11-28, step 8a):** `res/shaders/dicom_volume.fs` does absorption-only ray marching in **physical units** (step `u_step_mm` in mm of patient space, local-to-mm matrix L from `buildVolumeModelMatrix`) with **sigma from the transfer function** (`sigmaForHu`: 1D lookup × `u_global_absorption_scale`). The window center/width now only affects the 2D preview. Default classes: Lung −900..−500, Fat −150..−50, Soft tissue −49..149, Contrast vessels 150..299, Bone 300..3071 HU (`defaultTissueClasses`). Next (8b): range editing, HU histogram, presets.
 
 ## 3. Build and run
 
@@ -55,7 +55,7 @@ Target: `ACG`, the interactive application (startup project in the generated `bu
 Run:
 
 - `ACG` must run with the **repository root as working directory** (it loads `res/...` with relative paths). Visual Studio is already configured for this (`VS_DEBUGGER_WORKING_DIRECTORY`). From a terminal: `cd` to the repo root and run `build\Debug\ACG.exe`.
-- In the app, open **1. Data**: enter a folder → **Inspect** → pick an acquisition → **Load volume** (assembles, uploads and displays it; blocks the UI for a few seconds). **2. Slice preview** shows one slice; **3. Rendering** has the live window center/width (2D and 3D), absorption (per mm) and step size (mm).
+- In the app, open **1. Data**: enter a folder → **Inspect** → pick an acquisition → **Load volume** (assembles, uploads and displays it; blocks the UI for a few seconds). **2. Slice preview** shows one slice with its own window center/width (2D only); **3. Rendering** has the transfer function (per class: visible + sigma per mm), the global absorption scale and the step size (mm).
 - Test data lives in `res/DICOM/` (local, not committed; e.g. `series-000003` has two acquisitions with 217 and 284 slices).
 
 There is no automated test suite; "testing" means building and checking behavior in the app.
@@ -69,15 +69,16 @@ There is no automated test suite; "testing" means building and checking behavior
 | Volume assembly on CPU (stack decoded slices in sorted order) | `src/dicom/dicom_loader.cpp` | `DicomLoader::assembleVolume`, struct `DicomVolume` |
 | GPU upload (`GL_R32F` volume of HU values, size checks, GL error check) | `src/application.cpp` | `Application::uploadDicomVolumeTexture`, `resetDicomVolume` |
 | Model matrix + local-to-mm matrix L (DICOM orientation/spacing, LPS → scene rotation) | `src/application.cpp` | `buildVolumeModelMatrix` (pure function, anonymous namespace) |
-| Rendering: material + uniforms | `src/graphics/material.{h,cpp}` | `VolumeMaterial` (`useDicomVolume`, `clearDicomVolume`; not drawn while no CT texture is set) |
+| Rendering: material + uniforms, transfer function texture | `src/graphics/material.{h,cpp}` | `VolumeMaterial` (`useDicomVolume`, `clearDicomVolume`, `uploadTransferFunction` on `transferFunctionDirty`; not drawn while no CT texture is set) |
+| Transfer function (CPU): tissue classes → HU→sigma table | `src/graphics/transfer_function.{h,cpp}` | `TissueClass`, `defaultTissueClasses`, `buildLookupTable`, `kTransferFunctionMinHu`/`kTransferFunctionEntries` |
 | Rendering: ray marcher | `res/shaders/basic.vs`, `res/shaders/dicom_volume.fs` | |
-| GUI (sections 1. Data, 2. Slice preview, 3. Rendering) and workflow | `src/application.cpp` | `renderGUI` → `renderDataSection`/`renderPreviewSection`/`renderRenderingSection`; `inspectFolder`, `selectAcquisition`, `loadSelectedVolume`, `loadPreviewSlice`, `updatePreviewTexture`. Window/absorption/step values live in `VolumeMaterial`. |
+| GUI (sections 1. Data, 2. Slice preview, 3. Rendering) and workflow | `src/application.cpp` | `renderGUI` → `renderDataSection`/`renderPreviewSection`/`renderRenderingSection`; `inspectFolder`, `selectAcquisition`, `loadSelectedVolume`, `loadPreviewSlice`, `updatePreviewTexture`. Transfer function, absorption scale and step live in `VolumeMaterial`; the 2D window lives in `Application` (`previewWindowCenter/Width`). |
 | Framework (camera, scene nodes, mesh, shader, texture) | `src/framework/`, `src/graphics/` | |
 | Build | `CMakeLists.txt` | |
 | Change log | `Agent_Timeline.md` | |
 | Code audit (2026-11-28) and agreed cleanup order | `docs/Copilot_Code_Audit.md` | |
 
-**Agreed cleanup order** (details in `docs/Copilot_Code_Audit.md`): 1) remove VDB (done 2026-11-28) · 2) remove report/CLI (done 2026-11-28) · 3) make the repository buildable from a fresh clone (done 2026-11-28: vcpkg manifest) · 4) simplify the reader and rename it to `DicomLoader` (done 2026-11-28) · 5) padding as air (done 2026-11-28) · 6) physical units in the shader (done 2026-11-28) · 7) one-button GUI (done 2026-11-28) · 8) transfer function with an HU histogram · 9) optional extras.
+**Agreed cleanup order** (details in `docs/Copilot_Code_Audit.md`): 1) remove VDB (done 2026-11-28) · 2) remove report/CLI (done 2026-11-28) · 3) make the repository buildable from a fresh clone (done 2026-11-28: vcpkg manifest) · 4) simplify the reader and rename it to `DicomLoader` (done 2026-11-28) · 5) padding as air (done 2026-11-28) · 6) physical units in the shader (done 2026-11-28) · 7) one-button GUI (done 2026-11-28) · 8) transfer function with an HU histogram (8a core done 2026-11-28; 8b range editing, histogram, presets pending) · 9) optional extras.
 
 ## 5. Standing rules
 

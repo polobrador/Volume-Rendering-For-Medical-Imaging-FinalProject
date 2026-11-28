@@ -8,6 +8,10 @@
 #include "mesh.h"
 #include "texture.h"
 #include "shader.h"
+#include "transfer_function.h"
+
+#include <string>
+#include <vector>
 
 class Material {
 public:
@@ -27,8 +31,14 @@ public:
 	VolumeMaterial(glm::vec4 color = glm::vec4(1.f));
 	~VolumeMaterial();
 
-	// Absorption coefficient sigma in 1/mm (multiplied by the windowed density 0..1).
-	float absorptionPerMm = 0.002f;
+	// Transfer function: tissue classes (HU range -> sigma per mm). Edit them,
+	// then set transferFunctionDirty; the lookup texture is rebuilt on the next draw.
+	std::vector<TissueClass> tissueClasses = defaultTissueClasses();
+	bool transferFunctionDirty = true;
+	// Multiplies every class's sigma (1 = the sigma values as listed).
+	float globalAbsorptionScale = 1.f;
+	// Error from building/uploading the lookup texture; shown in the GUI.
+	std::string transferFunctionStatus;
 	// Ray-marching step length in mm (patient space).
 	float stepMm = 0.5f;
 	// Half edge vectors of the volume in mm: columns of the local-to-mm matrix L.
@@ -37,10 +47,6 @@ public:
 	glm::vec3 halfAxisZMm = glm::vec3(1.f);
 	// 0 means no CT volume is loaded; the volume is then not drawn.
 	GLuint ctVolumeTexture = 0;
-	// CT display window in HU, shared by the 3D view and the 2D slice preview.
-	// Edited live from the GUI's "3. Rendering" section.
-	float windowCenter = 40.f;
-	float windowWidth = 350.f;
 
 	void setUniforms(Camera* camera, glm::mat4 model) override;
 	void render(Mesh* mesh, glm::mat4 model, Camera* camera) override;
@@ -49,6 +55,11 @@ public:
 	void clearDicomVolume();
 
 	void renderInMenu() override;
+
+private:
+	// 1D GL_R32F lookup texture (kTransferFunctionEntries texels), owned here.
+	GLuint transferFunctionTexture = 0;
+	void uploadTransferFunction();
 };
 
 class FlatMaterial : public Material {
