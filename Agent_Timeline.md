@@ -322,6 +322,7 @@ This file records project changes made with the coding agent and why they were m
   - **Aorta:** about 25 mm of contrast adds 0.10.
   - **Lung and fat:** almost transparent (0.015 for 150 mm of lung, 0.009 for 30 mm of subcutaneous fat).
   - **Not physical:** bone is 8× soft tissue on purpose, so the skeleton stands out. Physically, bone attenuates only about 2–2.5× more at diagnostic X-ray energies.
+- **First result:** X-ray view with only **Contrast vessels** and **Bone** visible: `docs/screenshots/step8a_bone_and_vessels.png`.
 - **How to test:**
   1. Load a volume with all classes visible: it should look similar to before (light grey body), with bone and vessels clearly darker than soft tissue.
   2. Untick **Fat** and **Soft tissue**: only the skeleton and the contrast-filled vessels remain.
