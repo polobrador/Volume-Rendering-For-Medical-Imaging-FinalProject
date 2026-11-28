@@ -535,3 +535,37 @@ This file records project changes made with the coding agent and why they were m
 - **Limitations:**
   - **Fixed panel widths:** on a window narrower than about 1000 px the 3D area becomes very small (its width is never less than 1 px).
   - **Not visually checked:** the layout, the fit without scrolling and the em dash in the title were not checked on screen (build succeeded, app starts, and the window title was read back from the running process).
+
+### Pre-demo hardening (step 11)
+
+- **Files:** `src/application.h`, `src/application.cpp`, `CMakeLists.txt`, `.gitignore`, `CLAUDE.md`, `docs/Copilot_Code_Audit.md`. No changes to `res/shaders/`, `src/dicom/` or `transfer_function.*`.
+- **What changed:**
+  1. **Sliders are clamped:** sigma, Absorption scale and Step size now use `ImGuiSliderFlags_AlwaysClamp`, so Ctrl+click typing can't go outside their ranges. The **Step size minimum is now 0.2 mm** (was 0.05 mm), and the default step after **Load volume** (half the smallest voxel spacing) is also kept at 0.2 mm or more. That only affects scans finer than 0.4 mm; ours give 0.35–0.45 mm.
+  2. **Pasted paths:** `Application::inspectFolder` trims spaces, tabs, newlines and **quotes** from the ends of the typed path, and builds the `std::filesystem::path` from **UTF-8**.
+  3. **Comments and dead code:**
+     - fixed the wrong comment on `glEnable(GL_CULL_FACE)` (it draws only front faces, not both sides) and the outdated histogram comment (log *or* linear, air ≈ 10–15× bone on our data);
+     - removed the unused global `render_wireframe`;
+     - `window_width/window_height` became locals of `init` (only used there);
+     - added short comments to `inspectFolder` and `loadPreviewSlice`.
+  4. **Docs and config:**
+     - `CLAUDE.md`: `sigmaForHu` → `lookupTransferFunction(hu).a × u_global_absorption_scale`;
+     - the audit doc got the line "Status: all cleanup steps done (see CLAUDE.md)";
+     - `.gitignore` lost the VDB-era entries `res/volumes*` and `res/3D textures/*`;
+     - `CMakeLists.txt` lost the two Xcode scheme properties (Mac isn't supported).
+- **Why:** the final review found three ways the live demo could fail.
+  - **Too-small steps can crash the app:** at 0.05 mm a ray through 460 mm takes about 9 000 samples. In X-ray mode the 1 % early stop rarely triggers (soft tissue alone gives optical thickness ≈ 0.7). One frame on a laptop GPU could take seconds, and Windows resets the GPU driver after 2 s (TDR), losing the OpenGL context.
+  - **Ctrl+click could type anything:** in ImGui, Ctrl+click on a slider lets you type any value unless `AlwaysClamp` is set. A negative sigma brightens X-ray pixels above the background, and a zero step hits the same performance problem.
+  - **Pasted paths could fail:** Windows Explorer's "Copy as path" adds quotes. ImGui returns UTF-8 text, but `std::filesystem::path(const char*)` on Windows reads it in the ANSI code page, so folders with accents were not found.
+- **How to test:**
+  - **Step slider limits:** drag Step size fully left and right; it stops at 0.20 mm and 5.00 mm.
+  - **Ctrl+click clamping:** Ctrl+click Step size and type `0.01` → it becomes 0.20. Ctrl+click a class's sigma and type `-1` or `1` → it becomes 0.0001 or 0.0500. Ctrl+click Absorption scale and type `100` → it becomes 10.00.
+  - **Quoted path:** in Explorer, Shift+right-click the DICOM folder → "Copy as path", paste it into Folder path (with the quotes) and click Inspect. It should work like the unquoted path. Leading or trailing spaces should not matter either.
+  - **Accented folder (optional):** copy a series into a folder with an accent in its name (e.g. `res/DICOM/Médica`), then Inspect it.
+  - **Verified 2026-11-28:**
+    - the build succeeded with no warnings in our code, and the app starts with both shaders compiled;
+    - a throwaway program ran the same clean-up on a quoted path, a path with spaces and a newline, a plain path, a real folder named `Médica` (plain and quoted), `""` and blanks. All folders were found, and `""`/blanks became empty (which shows "Enter a folder path…");
+    - the old `char*` conversion did **not** find the accented folder, confirming the bug.
+- **Limitations:**
+  - The 0.2 mm minimum is a safety margin, not a measured limit: frame times were not measured.
+  - Esc still quits the app immediately (see the final review).
+  - Paths with quotes *inside* the folder name would lose them (Windows does not allow `"` in file names, so this cannot happen there).

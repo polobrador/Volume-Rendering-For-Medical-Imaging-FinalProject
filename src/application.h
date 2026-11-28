@@ -26,9 +26,6 @@ public:
 	// StandardMaterial reads it (and handles an empty list).
 	std::vector<Light*> light_list;
 
-	int window_width;
-	int window_height;
-
 	bool flag_grid;
 	bool flag_wireframe;
 

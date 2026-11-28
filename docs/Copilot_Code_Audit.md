@@ -3,6 +3,7 @@
 - **Date:** 2026-11-28
 - **Scope:** Review-only audit (no files were changed) of the DICOM code implemented by another AI tool on 2026-11-26: DICOM reading, folder/series grouping, slice decoding, volume assembly, GPU upload, the DICOM shader and material switching.
 - The agreed cleanup order is listed in `CLAUDE.md`. It differs slightly from the "Recommended order of fixes" at the end of this report.
+- **Status: all cleanup steps done (see CLAUDE.md).**
 
 ---
 

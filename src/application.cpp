@@ -9,7 +9,6 @@
 #include <cfloat>
 #include <iterator>
 
-bool render_wireframe = false;
 Camera* Application::camera = nullptr;
 
 namespace
@@ -81,16 +80,19 @@ namespace
 void Application::init(GLFWwindow* window)
 {
     this->instance = this;
-    glfwGetFramebufferSize(window, &this->window_width, &this->window_height);
+    int windowWidth = 0;
+    int windowHeight = 0;
+    glfwGetFramebufferSize(window, &windowWidth, &windowHeight);
 
     // OpenGL flags
-    glEnable(GL_CULL_FACE); // render both sides of every triangle
+    glEnable(GL_CULL_FACE); // draw only front faces (back faces are skipped)
     glEnable(GL_DEPTH_TEST); // check the occlusions using the Z buffer
 
-    // Create camera
+    // Create camera. The aspect ratio is corrected every frame in render() to
+    // the 3D area between the GUI panels.
     this->camera = new Camera();
     this->camera->lookAt(glm::vec3(1.f, 1.5f, 4.f), glm::vec3(0.f, 0.0f, 0.f), glm::vec3(0.f, 1.f, 0.f));
-    this->camera->setPerspective(60.f, this->window_width / (float)this->window_height, 0.1f, 500.f); // set the projection to perspective
+    this->camera->setPerspective(60.f, windowWidth / (float)std::max(1, windowHeight), 0.1f, 500.f);
 
     this->flag_grid = true;
     this->flag_wireframe = false;
@@ -455,8 +457,9 @@ void Application::renderRenderingSection()
         tooltip("HU range of this class (drag either end). Use the histogram valleys as boundaries.");
         ImGui::SameLine();
         ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x * 0.45f);
+        // AlwaysClamp: Ctrl+click typing cannot go outside the range (e.g. negative sigma).
         material.transferFunctionDirty |= ImGui::SliderFloat(tissue.name.c_str(), &tissue.sigmaPerMm,
-            0.0001f, 0.05f, "%.4f", ImGuiSliderFlags_Logarithmic);
+            0.0001f, 0.05f, "%.4f", ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_AlwaysClamp);
         tooltip("sigma: absorption per mm of this tissue. Higher = darker in X-ray, more opaque in emission-absorption.");
         ImGui::PopID();
     }
@@ -482,18 +485,21 @@ void Application::renderRenderingSection()
     // mode keeps its own value (defaults: X-ray 1.0, emission-absorption 2.0).
     ImGui::SeparatorText("Ray marching");
     ImGui::SliderFloat("Absorption scale", &material.currentAbsorptionScale(), 0.1f, 10.f, "%.2f",
-        ImGuiSliderFlags_Logarithmic);
+        ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_AlwaysClamp);
     tooltip(colorMode
         ? "Multiplies every class's sigma in emission-absorption mode (default 2.0).\nEach render mode keeps its own value."
         : "Multiplies every class's sigma in X-ray mode (default 1.0).\nEach render mode keeps its own value.");
-    ImGui::SliderFloat("Step size", &material.stepMm, 0.05f, 5.f, "%.2f mm",
-        ImGuiSliderFlags_Logarithmic);
+    // Minimum 0.2 mm: smaller steps can make one frame take seconds on a laptop
+    // GPU, and Windows resets the GPU driver after 2 s (the app would crash).
+    ImGui::SliderFloat("Step size", &material.stepMm, 0.2f, 5.f, "%.2f mm",
+        ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_AlwaysClamp);
     tooltip("Distance between samples along each ray, in mm. Smaller = more accurate but slower.\n"
-        "Reset to half the smallest voxel spacing on every Load volume.");
+        "Reset to half the smallest voxel spacing (at least 0.2 mm) on every Load volume.");
 }
 
-// HU histogram of the loaded volume, log count scale (air outnumbers bone by
-// ~100x), with the visible class ranges drawn as coloured bands on top.
+// HU histogram of the loaded volume, plotted over the volume's own HU range,
+// with a log or linear count scale (log by default: on our data air outnumbers
+// bone by about 10-15x) and the visible class ranges drawn as coloured bands on top.
 void Application::renderHuHistogram()
 {
     if (this->huHistogram.empty())
@@ -573,11 +579,23 @@ void Application::renderHuHistogram()
 // DICOM workflow helpers
 // ---------------------------------------------------------------------------
 
+// Inspect button: scans the typed folder, lists its CT acquisitions and shows
+// slice 1 of the first one. Clears any loaded volume.
 void Application::inspectFolder()
 {
+    // Tidy the pasted text: Explorer's "Copy as path" adds quotes, and copied
+    // text often has spaces or a newline at the ends.
+    std::string text = this->dicomFolderPath.data();
+    const size_t first = text.find_first_not_of(" \t\r\n\"");
+    const size_t last = text.find_last_not_of(" \t\r\n\"");
+    text = first == std::string::npos ? std::string() : text.substr(first, last - first + 1);
+    // ImGui gives UTF-8 text; build the path from UTF-8 so folders with accents
+    // (e.g. "Médica") work on Windows, where a plain char* path uses the ANSI code page.
+    const std::filesystem::path folder(std::u8string(text.begin(), text.end()));
+
     DicomFolderInspection inspection;
     std::string errorMessage;
-    const bool ok = DicomLoader::inspectFolder(this->dicomFolderPath.data(), inspection, errorMessage);
+    const bool ok = DicomLoader::inspectFolder(folder, inspection, errorMessage);
     this->dicomFolderInspection = ok ? std::move(inspection) : DicomFolderInspection{};
     this->folderStatus = ok ? std::string() : std::move(errorMessage);
     this->previewReady = false;
@@ -632,7 +650,8 @@ void Application::loadSelectedVolume()
     }
 
     const VolumeGeometry geometry = buildVolumeModelMatrix(this->dicomVolume);
-    this->volumeMaterial->useDicomVolume(this->ctVolumeTexture, geometry.defaultStepMm,
+    // Same 0.2 mm lower limit as the Step size slider (only matters for very fine scans).
+    this->volumeMaterial->useDicomVolume(this->ctVolumeTexture, std::max(0.2f, geometry.defaultStepMm),
         geometry.halfAxisXMm, geometry.halfAxisYMm, geometry.halfAxisZMm);
     this->volumeNode->model = geometry.model;
 
@@ -698,6 +717,9 @@ bool Application::uploadDicomVolumeTexture(std::string& errorMessage)
     return true;
 }
 
+// Decodes one slice of the selected acquisition (to HU) for the 2D preview.
+// resetWindowFromFile: take the display window from the file's DICOM tags
+// (only for a newly selected acquisition, so moving the slider keeps the user's window).
 void Application::loadPreviewSlice(int sliceIndex, bool resetWindowFromFile)
 {
     this->previewReady = false;
