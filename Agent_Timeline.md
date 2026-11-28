@@ -336,3 +336,64 @@ This file records project changes made with the coding agent and why they were m
   - **Thin shells at boundaries:** trilinear interpolation between very different tissues passes through the HU values in between. For example, bone (≈ 700 HU) next to fat (≈ −100 HU) gives samples at about 40–300 HU at the boundary, so a thin shell classified as soft tissue or contrast can appear around bones.
   - **Ranges are fixed** in the code for now (editing, a histogram and presets come in step 8b).
   - Not checked by running the app: the visual tests above. The build succeeded and the shader compiles at startup.
+
+### Transfer function GUI: HU histogram, range editing, presets (step 8b)
+
+- **Files:** `src/graphics/transfer_function.h/.cpp`, `src/application.h/.cpp`, `README.md`, `CLAUDE.md`.
+- **What changed:**
+  - **HU histogram:**
+    - `computeHuHistogram()` counts the voxels in **256 bins of 16 HU** over −1024..3071, once per **Load volume**. Values outside the range go into the first or last bin.
+    - The padding voxels (stored as air in step 5) are subtracted from the −1000 HU bin, so it counts only real air.
+    - Section 3 shows it with a **log count scale** and the HU range under the plot. Hovering shows `HU a..b: N voxels`, and every visible class is drawn as a semi-transparent band in its stored colour. This is a GUI-only use of the colour; the renderer still ignores it.
+  - **Freeing the CPU copy:** after the histogram is computed, the voxel data is freed (about 220–300 MiB for our series). Nothing else needed it: the GPU has its own copy, the 2D preview decodes its own slices, and the summary now computes the voxel count from the dimensions. This replaces the "keep the CPU copy" decision of step 7, which existed only for this histogram.
+  - **Range editing:**
+    - `TissueClass::minHu/maxHu` are now whole numbers (`int`). Each class row has a `DragIntRange2` (min ≤ max, clamped to −1024..3071) next to its checkbox and sigma slider.
+    - Any change rebuilds the lookup table.
+    - "First visible class wins" is kept, and an orange warning names every pair of visible classes whose ranges overlap.
+  - **Presets:** `applyPreset()` with buttons for All tissues, Bone only, Bone + vessels, Lungs, Organs / soft tissue and Reset to defaults. Presets set visibility, sigma and global scale 1.0, but **keep edited ranges**; only Reset to defaults restores everything.
+- **Why:** classes with hard-coded ranges only work for data that looks like the defaults. The histogram shows where a given scan's tissues actually lie, range editing lets you move a class onto them, and presets give one-click starting points for the presentation.
+- **Why 16-HU bins:**
+  - fat (≈ −100) and soft tissue (≈ +40) are about 140 HU apart, so about 9 bins, enough to show them as separate peaks;
+  - with 40–60 million voxels, each bin has enough counts to give a smooth curve, whereas 1-HU bins would show the scanner's quantisation;
+  - 256 bars fit the panel width;
+  - each bin covers exactly 16 lookup-table entries.
+- **How to read the histogram (measured on our data, 2026-11-28, padding removed):**
+
+  | Peak or region | HU | Share of voxels |
+  |---|---|---|
+  | Air peak (outside the body, plus bowel/airway gas) | **−1008..−993** | 19–22 % (7 % in series-000005) |
+  | Lung (no separate peak: lung tissue is spread out) | −900..−500 | 8–15 % |
+  | Fat peak | **−112..−97** | the Fat range holds 16–19 % |
+  | Soft-tissue peak (muscle, organs, blood) | **+16..+63** | the Soft tissue range holds 27–33 % |
+  | Contrast (small shoulder, no peak) | 150..299 | 2–8 % |
+  | Bone (long, low tail up to about 3000 HU) | above 300 | 1.5–4 % |
+
+  The log scale is needed because air outnumbers bone by about 10–15×, and single bone bins by far more.
+- **How the histogram is used to choose class ranges:** put class boundaries in the **valleys between peaks**, not on a peak.
+  - The default Fat/Soft tissue boundary (−50/−49) lies in the valley between the fat peak (≈ −105) and the soft-tissue peak (≈ +40).
+  - The Lung range starts at −900, above the air peak's upper flank.
+  - If a scan's soft-tissue peak sat higher (e.g. strongly enhanced organs), you would see it on the histogram and could drag the Soft tissue / Contrast boundary above it.
+  - The coloured bands show immediately which part of the curve each class covers, and where the uncovered (sigma 0) gaps are.
+- **Presets** (transmittance = e^(−sigma × path length); all at global scale 1.0):
+
+  | Preset | Visible classes, sigma per mm | Reasoning |
+  |---|---|---|
+  | **All tissues** | Lung 0.0001, Fat 0.0003, Soft 0.0010, Vessels 0.0040, Bone 0.0080 | the step 8a defaults |
+  | **Bone only** | Bone 0.015 | without soft tissue the image is much lighter, so bone is raised: 40 mm of spine → 0.6 → 0.55, a 10 mm rib → 0.15 |
+  | **Bone + vessels** | Bone 0.012, Vessels 0.008 | spine → 0.48; a 25 mm aorta → 0.20, so vessels stay visible next to bone |
+  | **Lungs** | Lung 0.003 | 150 mm of lung → 0.45 → 0.64. The lung shape, with airways (below −900, sigma 0) and vessels (hidden classes) as lighter gaps |
+  | **Organs / soft tissue** | Soft 0.002, Vessels 0.002 | enhanced organs and vessels absorb equally: 230 mm → 0.46 → 0.63, showing the soft-tissue silhouette and organ outlines |
+  | **Reset to defaults** | the default classes, including their ranges | |
+
+- **How to test:**
+  1. Load series-000003: the histogram should show three peaks (about −1000, −105, +40) with coloured bands over the class ranges. Hovering a bar should show its HU range and count.
+  2. Drag the Soft tissue range minimum to −120: an orange overlap warning with Fat appears ("Fat … wins"), and the rendering does not change in −120..−50, because Fat is listed first.
+  3. Click each preset: Bone only → skeleton; Bone + vessels → skeleton and aorta; Lungs → lung shape only; Organs → soft-tissue silhouette; Reset → everything back, including edited ranges.
+  4. After editing a range, a preset other than Reset should keep the edited range.
+  - Verified with a throwaway program: the histogram peaks above were computed from all 4 local volumes. Each preset gives the expected sigma at −1000/−800/−100/40/200/700 HU, keeps an edited Soft tissue range (−20..149) and resets the scale to 1.0, while Reset to defaults restores −49..149.
+- **Limitations:**
+  - **The histogram is global:** it covers the whole volume, so organs with similar HU (liver, spleen, muscle) form one combined peak and cannot be told apart. Small structures (contrast, thin bone) show only as shoulders.
+  - **Fixed resolution:** the bins are fixed at 16 HU, and class ranges are whole HU.
+  - **Name-based presets:** presets find classes by name. They change only the five default classes and assume those names (names can't be edited).
+  - **Reload to change data:** the CPU voxel data is freed after loading. Anything that needs the volume on the CPU again (e.g. a different histogram) requires **Load volume** again.
+  - **Not tested here:** colour editing is not implemented (step 9, coloured X-ray). The GUI behaviour (plot, bands, dragging, buttons) was not checked by running the app; the build succeeded and the app starts.

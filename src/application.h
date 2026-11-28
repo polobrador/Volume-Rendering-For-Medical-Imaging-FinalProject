@@ -42,7 +42,11 @@ public:
 	DicomFolderInspection dicomFolderInspection;   // empty until Inspect succeeds
 	int selectedDicomAcquisition = 0;
 	std::string folderStatus;                      // Inspect error
-	DicomVolume dicomVolume;                       // CPU copy, kept after upload (histogram in step 8)
+	// Metadata of the loaded volume (size, spacing, HU range, padding). Its voxel
+	// data (modalityValues) is freed after upload + histogram: changing the data
+	// requires clicking Load volume again.
+	DicomVolume dicomVolume;
+	std::vector<size_t> huHistogram;               // kHistogramBins counts; empty = no volume
 	GLuint ctVolumeTexture = 0;                    // 0 = no volume loaded
 	std::string loadStatus;                        // Load volume error, names the failing stage
 	// 2. Slice preview.
@@ -79,6 +83,7 @@ private:
 	void renderDataSection();
 	void renderPreviewSection();
 	void renderRenderingSection();
+	void renderHuHistogram();
 
 	void inspectFolder();
 	void selectAcquisition(int index);

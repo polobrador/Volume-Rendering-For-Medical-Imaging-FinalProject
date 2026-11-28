@@ -6,6 +6,8 @@
 #include <utility>
 #include <vector>
 #include <glm/geometric.hpp>
+#include <cfloat>
+#include <iterator>
 
 bool render_wireframe = false;
 Camera* Application::camera = nullptr;
@@ -230,7 +232,8 @@ void Application::renderDataSection()
         v.width, v.height, v.depth, v.columnSpacingMm, v.rowSpacingMm, sliceSpacingMm);
     if (v.hasNonPaddingVoxels)
         ImGui::Text("HU range (excluding padding): %.0f to %.0f", v.minimumValue, v.maximumValue);
-    const size_t voxelCount = v.modalityValues.size();
+    // From the dimensions: the voxel data itself was freed after upload.
+    const size_t voxelCount = static_cast<size_t>(v.width) * v.height * v.depth;
     const double paddingPercent = voxelCount > 0 ? 100.0 * v.paddingVoxelCount / voxelCount : 0.0;
     if (!v.padding.hasPaddingValue)
         ImGui::Text("Padding: no Pixel Padding Value in these files");
@@ -283,6 +286,30 @@ void Application::renderRenderingSection()
 {
     VolumeMaterial& material = *this->volumeMaterial;
 
+    this->renderHuHistogram();
+
+    // Presets set visibility + sigma (never the ranges, except Reset to defaults).
+    struct PresetButton { const char* label; TransferFunctionPreset preset; };
+    const PresetButton presets[] = {
+        { "All tissues", TransferFunctionPreset::AllTissues },
+        { "Bone only", TransferFunctionPreset::BoneOnly },
+        { "Bone + vessels", TransferFunctionPreset::BoneAndVessels },
+        { "Lungs", TransferFunctionPreset::Lungs },
+        { "Organs / soft tissue", TransferFunctionPreset::OrgansSoftTissue },
+        { "Reset to defaults", TransferFunctionPreset::ResetToDefaults },
+    };
+    ImGui::Text("Presets:");
+    for (size_t index = 0; index < std::size(presets); ++index)
+    {
+        if (index % 3 != 0)
+            ImGui::SameLine();
+        if (ImGui::Button(presets[index].label))
+        {
+            applyPreset(presets[index].preset, material.tissueClasses, material.globalAbsorptionScale);
+            material.transferFunctionDirty = true;
+        }
+    }
+
     // Transfer function: each tissue class maps an HU range to sigma (per mm).
     // Any change marks the lookup texture dirty; it is rebuilt on the next draw.
     ImGui::Text("Transfer function (sigma per mm; first matching class wins)");
@@ -292,12 +319,29 @@ void Application::renderRenderingSection()
         ImGui::PushID(static_cast<int>(index));
         material.transferFunctionDirty |= ImGui::Checkbox("##visible", &tissue.visible);
         ImGui::SameLine();
+        ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x * 0.40f);
+        material.transferFunctionDirty |= ImGui::DragIntRange2("##range", &tissue.minHu, &tissue.maxHu,
+            1.f, kTransferFunctionMinHu, kTransferFunctionMaxHu, "%d", "%d HU", ImGuiSliderFlags_AlwaysClamp);
+        ImGui::SameLine();
         ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x * 0.45f);
         material.transferFunctionDirty |= ImGui::SliderFloat(tissue.name.c_str(), &tissue.sigmaPerMm,
             0.0001f, 0.05f, "%.4f", ImGuiSliderFlags_Logarithmic);
-        ImGui::SameLine();
-        ImGui::TextDisabled("%.0f..%.0f HU", tissue.minHu, tissue.maxHu);
         ImGui::PopID();
+    }
+
+    // Overlapping visible classes: the one listed first wins in the lookup table.
+    const std::vector<TissueClass>& classes = material.tissueClasses;
+    for (size_t first = 0; first < classes.size(); ++first)
+    {
+        for (size_t second = first + 1; second < classes.size(); ++second)
+        {
+            const TissueClass& a = classes[first];
+            const TissueClass& b = classes[second];
+            if (a.visible && b.visible && a.minHu <= b.maxHu && b.minHu <= a.maxHu)
+                ImGui::TextColored(ImVec4(1.f, 0.65f, 0.2f, 1.f),
+                    "%s (%d..%d) and %s (%d..%d) overlap: %s wins (listed first)",
+                    a.name.c_str(), a.minHu, a.maxHu, b.name.c_str(), b.minHu, b.maxHu, a.name.c_str());
+        }
     }
     if (!material.transferFunctionStatus.empty())
         ImGui::TextColored(ImVec4(1.f, 0.35f, 0.35f, 1.f), "%s", material.transferFunctionStatus.c_str());
@@ -307,6 +351,59 @@ void Application::renderRenderingSection()
         ImGuiSliderFlags_Logarithmic);
     ImGui::SliderFloat("Step size (mm)", &material.stepMm, 0.05f, 5.f, "%.2f",
         ImGuiSliderFlags_Logarithmic);
+}
+
+// HU histogram of the loaded volume, log count scale (air outnumbers bone by
+// ~100x), with the visible class ranges drawn as coloured bands on top.
+void Application::renderHuHistogram()
+{
+    if (this->huHistogram.empty())
+    {
+        ImGui::TextDisabled("Load a volume to see its HU histogram.");
+        return;
+    }
+
+    std::vector<float> logCounts(this->huHistogram.size());
+    for (size_t bin = 0; bin < this->huHistogram.size(); ++bin)
+        logCounts[bin] = static_cast<float>(std::log10(1.0 + static_cast<double>(this->huHistogram[bin])));
+    ImGui::PlotHistogram("##huHistogram", logCounts.data(), static_cast<int>(logCounts.size()),
+        0, nullptr, 0.f, FLT_MAX, ImVec2(ImGui::GetContentRegionAvail().x, 110.f));
+
+    // The bars are drawn inside the frame minus its padding: map HU to x there.
+    const ImVec2 padding = ImGui::GetStyle().FramePadding;
+    const ImVec2 plotMin(ImGui::GetItemRectMin().x + padding.x, ImGui::GetItemRectMin().y + padding.y);
+    const ImVec2 plotMax(ImGui::GetItemRectMax().x - padding.x, ImGui::GetItemRectMax().y - padding.y);
+    auto huToX = [&](float hu) {
+        return plotMin.x + (hu - kTransferFunctionMinHu) / kTransferFunctionEntries * (plotMax.x - plotMin.x);
+    };
+    ImDrawList* drawList = ImGui::GetWindowDrawList();
+    for (const TissueClass& tissue : this->volumeMaterial->tissueClasses)
+    {
+        if (!tissue.visible)
+            continue;
+        const ImU32 color = IM_COL32(static_cast<int>(tissue.color.r * 255), static_cast<int>(tissue.color.g * 255),
+            static_cast<int>(tissue.color.b * 255), 70);
+        drawList->AddRectFilled(ImVec2(huToX(static_cast<float>(tissue.minHu)), plotMin.y),
+            ImVec2(huToX(static_cast<float>(tissue.maxHu + 1)), plotMax.y), color);
+    }
+
+    if (ImGui::IsItemHovered())
+    {
+        const float t = (ImGui::GetIO().MousePos.x - plotMin.x) / (plotMax.x - plotMin.x);
+        const int bin = std::clamp(static_cast<int>(t * kHistogramBins), 0, kHistogramBins - 1);
+        const int binMinHu = kTransferFunctionMinHu + bin * kHistogramBinHu;
+        ImGui::SetTooltip("HU %d..%d: %zu voxels", binMinHu, binMinHu + kHistogramBinHu - 1, this->huHistogram[bin]);
+    }
+
+    ImGui::Text("%d HU", kTransferFunctionMinHu);
+    ImGui::SameLine();
+    const char* middle = "log count; bands = visible classes";
+    ImGui::SetCursorPosX((ImGui::GetWindowContentRegionMax().x - ImGui::CalcTextSize(middle).x) * 0.5f);
+    ImGui::TextDisabled("%s", middle);
+    ImGui::SameLine();
+    const std::string right = std::to_string(kTransferFunctionMaxHu) + " HU";
+    ImGui::SetCursorPosX(ImGui::GetWindowContentRegionMax().x - ImGui::CalcTextSize(right.c_str()).x);
+    ImGui::Text("%s", right.c_str());
 }
 
 // ---------------------------------------------------------------------------
@@ -344,6 +441,7 @@ void Application::resetDicomVolume()
         glDeleteTextures(1, &this->ctVolumeTexture);
     this->ctVolumeTexture = 0;
     this->dicomVolume = {};
+    this->huHistogram.clear();
     this->loadStatus.clear();
 }
 
@@ -374,6 +472,12 @@ void Application::loadSelectedVolume()
     this->volumeMaterial->useDicomVolume(this->ctVolumeTexture, geometry.defaultStepMm,
         geometry.halfAxisXMm, geometry.halfAxisYMm, geometry.halfAxisZMm);
     this->volumeNode->model = geometry.model;
+
+    // The histogram is the last user of the voxel data on the CPU (the GPU has
+    // its own copy, the 2D preview decodes its own slices), so free it afterwards.
+    this->huHistogram = computeHuHistogram(this->dicomVolume.modalityValues,
+        this->dicomVolume.paddingVoxelCount);
+    std::vector<float>().swap(this->dicomVolume.modalityValues);
 }
 
 bool Application::uploadDicomVolumeTexture(std::string& errorMessage)
