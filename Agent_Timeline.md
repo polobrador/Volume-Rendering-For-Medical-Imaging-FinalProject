@@ -103,3 +103,11 @@ This file records project changes made with the coding agent and why they were m
 - **Why:** DICOM files carry patient metadata (names, IDs, dates) in their headers, so local CT test data must never be committed. The vcpkg toolchain file lets CMake find GDCM automatically, so members don't hard-code their own install path.
 - **How to test:** `git status` no longer lists `res/DICOM/`; `git check-ignore -v res/DICOM/<any-file>` names the `.gitignore` rule. A fresh configure with the toolchain flag finds GDCM.
 - **Limitations:** `*.dcm` only catches files with that extension; DICOM files without an extension are protected only while they are inside `res/DICOM/`. Ignore rules don't remove files that were already committed (none were).
+
+### Code audit of the 2026-11-26 DICOM implementation
+
+- **Files:** `docs/Copilot_Code_Audit.md` (new), `CLAUDE.md`, `Agent_Timeline.md`. No code, shader or build file was changed.
+- **What changed:** Saved a review-only audit of the DICOM reading, grouping, decoding, volume assembly, GPU upload, DICOM shader and material switching code. `CLAUDE.md` now points to it and lists the agreed cleanup order: remove VDB → remove report/CLI → simplify the reader and rename it to `DicomLoader` → padding as air → physical units in the shader → one-button GUI → transfer function with an HU histogram → optional extras.
+- **Why:** That code was written by another AI tool, and every group member must be able to explain it. The audit confirms the DICOM concepts that were done correctly: rescale slope/intercept to get HU, signed pixels and Bits Stored, slice ordering by Image Position projected onto the slice normal, and slice spacing from positions rather than Slice Thickness. It also found the main rendering bug: the shader adds up absorption in local cube units instead of millimetres, so Beer-Lambert (`exp(-sum sigma * distance)`) is not physically scaled. Finally it lists the code that can be removed to keep the prototype simple.
+- **How to test:** Read `docs/Copilot_Code_Audit.md`; each finding names a file and function that can be checked in the code.
+- **Limitations:** Line numbers refer to commit `a1ea902` and will drift as the cleanup proceeds. The possible padding-value sign issue (finding 1.2) was not checked against the real data, because the CLI tool was not built at audit time.

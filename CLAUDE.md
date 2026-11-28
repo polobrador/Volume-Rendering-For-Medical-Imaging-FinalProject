@@ -89,6 +89,9 @@ There is no automated test suite; "testing" means building and checking behavior
 | Framework (camera, scene nodes, mesh, shader, texture) | `src/framework/`, `src/graphics/` | |
 | Build | `CMakeLists.txt` | |
 | Change log | `Agent_Timeline.md` | |
+| Code audit (2026-11-28) and agreed cleanup order | `docs/Copilot_Code_Audit.md` | |
+
+**Agreed cleanup order** (details in `docs/Copilot_Code_Audit.md`): 1) remove VDB · 2) remove report/CLI · 3) simplify the reader and rename it to `DicomLoader` · 4) padding as air · 5) physical units in the shader · 6) one-button GUI · 7) transfer function with an HU histogram · 8) optional extras.
 
 ## 5. Standing rules
 
