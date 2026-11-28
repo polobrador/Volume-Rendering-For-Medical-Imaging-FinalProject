@@ -258,3 +258,33 @@ This file records project changes made with the coding agent and why they were m
   - The last partial step before the ray exits the box is ignored, as before (an error below one step length).
   - Density is still the window mapping, not physical attenuation.
   - Not checked by running the app: the visual tests above.
+
+### One-button GUI and a simpler application.cpp (cleanup step 7)
+
+- **Files:** `src/application.h`, `src/application.cpp`, `src/graphics/material.h`, `src/graphics/material.cpp`, `src/main.cpp`, `src/dicom/dicom_loader.h` (comments only), `README.md`, `CLAUDE.md`.
+- **What changed:**
+  - **Workflow:** **Assemble CPU volume → Upload 3D texture to GPU → Render CT volume** became one **Load volume** button (`loadSelectedVolume`). It assembles, uploads and displays the volume, stops at the first failing stage, and names it in the error ("Assembly failed: …" / "GPU upload failed: …"). After loading, a short summary shows dimensions, spacing, HU range, padding and GPU memory.
+  - **Panel layout:** three collapsible sections: **1. Data**, **2. Slice preview** and **3. Rendering**. The framework's Debugger section now starts collapsed.
+  - **Live window:** window center/width are drag controls that update the 2D preview and the 3D view live; the **Apply window** button is gone. Moving the slice slider no longer overwrites the window (audit 1.4). The window is taken from the DICOM tags only when a new acquisition is selected.
+  - **One owner for the render settings:** window, absorption and step live only in `VolumeMaterial`. The 2D preview reads the same values, and the absorption/step sliders moved from the Scene → Volume Node menu into section 3.
+  - **Code structure:**
+    - `buildVolumeModelMatrix` is a pure function returning the model matrix, the half-axis vectors of L and the default step, with the step 6 code and comments unchanged;
+    - `resetDicomVolume()` replaces 4 repeated reset blocks;
+    - the GUI is split into `renderDataSection`/`renderPreviewSection`/`renderRenderingSection`.
+  - **Size:** `renderGUI` went from **303 lines to 28** (plus 70 + 24 + 18 lines for the three section functions). `application.cpp` went from 650 to 573 lines.
+  - **State:** 10 flags/indices and 3 status strings were reduced to `ctVolumeTexture` (non-zero = loaded), `previewReady`, `previewSliceIndex` and three status strings (folder, load, preview).
+  - **GL error check (audit 1.5):** all pending GL errors are cleared in a loop before the upload, then checked once afterwards.
+  - **Naming and glm (audit 4.3, 4.5):** the CT texture is `ctVolumeTexture` in both `Application` and `VolumeMaterial`. The edge vectors are `xAxisMm/yAxisMm/zAxisMm`. `DicomVolume::rowSpacingMm`/`columnSpacingMm` got comments. The last hand-written length became `glm::length`.
+  - **Dead code (audit 4.6):** removed the unused `count`/`ss` in the Scene GUI, the "T released" print, the commented-out example node and the empty `shutdown()`. `Application::instance = new Application()` in `main.cpp` became `= nullptr`; that second, unused Application was never read, because `init()` sets `instance` before any reader runs.
+- **Why:** The old five-button flow exposed the internal pipeline stages to the user, needed many flags to track where it was, and mixed 300 lines of GUI with processing. Now the GUI only shows state and calls one function per action. Concept for the presentation: the **pipeline is still the same** — inspect → assemble (CPU, HU values) → upload (GPU 3D texture) → ray march — it just runs from one button.
+- **How to test:**
+  - Run `ACG`. Inspect `res/DICOM/.../series-000003`: slice 1 appears in **2. Slice preview** and the window fields show the file's window. Click **Load volume**: after a few seconds the summary appears and the CT renders as before.
+  - Drag **Window center/width**: the 2D slice and the 3D view change together. Move the slice slider: the window stays.
+  - Switch acquisition: the volume disappears, the preview shows slice 1, and the window resets from that acquisition's tags.
+  - A series with `geometry ready: no` shows a disabled **Load volume** with an explanation.
+  - The Debugger section starts collapsed.
+- **Limitations:**
+  - **Load volume blocks the UI** for a few seconds while about 200–300 slices are decoded; there is no threading or progress bar.
+  - Each load resets the step size to half the smallest voxel spacing; the window and absorption are kept.
+  - The CPU copy of the volume stays in memory after upload (about 200–300 MiB for our series), on purpose: step 8 needs it for the HU histogram.
+  - Not checked by running the app: the GUI behaviour above. The build succeeded and the app starts with the shader compiled.

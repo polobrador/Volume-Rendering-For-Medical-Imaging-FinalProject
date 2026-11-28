@@ -36,16 +36,16 @@ void VolumeMaterial::setUniforms(Camera* camera, glm::mat4 model)
 	this->shader->setUniform("u_half_axis_y_mm", this->halfAxisYMm);
 	this->shader->setUniform("u_half_axis_z_mm", this->halfAxisZMm);
 	this->shader->setUniform("u_volume_texture", 0);
-	this->shader->setUniform("u_window_center", this->dicomWindowCenter);
-	this->shader->setUniform("u_window_width", this->dicomWindowWidth);
+	this->shader->setUniform("u_window_center", this->windowCenter);
+	this->shader->setUniform("u_window_width", this->windowWidth);
 	glActiveTexture(GL_TEXTURE0);
-	glBindTexture(GL_TEXTURE_3D, this->dicomIntensityTexture);
+	glBindTexture(GL_TEXTURE_3D, this->ctVolumeTexture);
 }
 
 void VolumeMaterial::render(Mesh* mesh, glm::mat4 model, Camera* camera)
 {
 	// Nothing to draw until a CT volume has been uploaded.
-	if (this->dicomIntensityTexture == 0)
+	if (this->ctVolumeTexture == 0)
 		return;
 
 	if (mesh && this->shader) {
@@ -67,23 +67,17 @@ void VolumeMaterial::render(Mesh* mesh, glm::mat4 model, Camera* camera)
 void VolumeMaterial::renderInMenu()
 {
 	ImGui::Text("Material Type: %s", std::string("Volume").c_str());
-	if (this->dicomIntensityTexture == 0)
+	if (this->ctVolumeTexture == 0)
 		ImGui::Text("No CT volume loaded");
 	else
 		ImGui::Text("Active source: DICOM CT (absorption-only, windowed density)");
-	ImGui::SliderFloat("Absorption (per mm)", &this->absorptionPerMm, 0.0001f, 0.05f, "%.4f",
-		ImGuiSliderFlags_Logarithmic);
-	ImGui::SliderFloat("Step size (mm)", &this->stepMm, 0.05f, 5.f, "%.2f",
-		ImGuiSliderFlags_Logarithmic);
+	ImGui::TextWrapped("Window, absorption and step size are in the DICOM panel, section \"3. Rendering\".");
 }
 
-void VolumeMaterial::useDicomVolume(GLuint intensityTexture,
-	float windowCenter, float windowWidth, float stepMm,
+void VolumeMaterial::useDicomVolume(GLuint ctVolumeTexture, float stepMm,
 	const glm::vec3& halfAxisXMm, const glm::vec3& halfAxisYMm, const glm::vec3& halfAxisZMm)
 {
-	this->dicomIntensityTexture = intensityTexture;
-	this->dicomWindowCenter = windowCenter;
-	this->dicomWindowWidth = std::max(1.f, windowWidth);
+	this->ctVolumeTexture = ctVolumeTexture;
 	this->stepMm = stepMm;
 	this->halfAxisXMm = halfAxisXMm;
 	this->halfAxisYMm = halfAxisYMm;
@@ -92,7 +86,7 @@ void VolumeMaterial::useDicomVolume(GLuint intensityTexture,
 
 void VolumeMaterial::clearDicomVolume()
 {
-	this->dicomIntensityTexture = 0;
+	this->ctVolumeTexture = 0;
 }
 
 FlatMaterial::FlatMaterial(glm::vec4 color)

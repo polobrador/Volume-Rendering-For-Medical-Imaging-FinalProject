@@ -36,32 +36,27 @@ public:
 	bool dragging;
 	glm::vec2 mousePosition;
 	glm::vec2 lastMousePosition;
+	// --- DICOM workflow state ---
+	// 1. Data: folder inspection and the loaded volume.
 	std::array<char, 1024> dicomFolderPath{};
-	DicomFolderInspection dicomFolderInspection;
-	std::string dicomFolderStatus;
+	DicomFolderInspection dicomFolderInspection;   // empty until Inspect succeeds
 	int selectedDicomAcquisition = 0;
-	bool dicomFolderLoaded = false;
-	DicomSlicePixels dicomSlicePixels;
-	DicomVolume dicomVolume;
-	std::string dicomSliceStatus;
-	std::string dicomVolumeStatus;
-	std::string dicomGpuTextureStatus;
-	GLuint dicomPreviewTexture = 0;
-	GLuint dicomVolumeTexture = 0;
-	bool dicomSliceReady = false;
-	bool dicomVolumeReady = false;
-	bool dicomVolumeUploaded = false;
-	int dicomPreviewAcquisition = -1;
-	int dicomPreviewSliceIndex = -1;
-	float dicomWindowCenter = 40.f;
-	float dicomWindowWidth = 350.f;
-	double dicomGpuTextureMiB = 0.0;
+	std::string folderStatus;                      // Inspect error
+	DicomVolume dicomVolume;                       // CPU copy, kept after upload (histogram in step 8)
+	GLuint ctVolumeTexture = 0;                    // 0 = no volume loaded
+	std::string loadStatus;                        // Load volume error, names the failing stage
+	// 2. Slice preview.
+	DicomSlicePixels previewSlice;
+	GLuint previewTexture = 0;
+	int previewSliceIndex = 0;
+	bool previewReady = false;
+	std::string previewStatus;
+	// 3. Rendering: window, absorption and step live in VolumeMaterial.
 
 	void init(GLFWwindow* window);
 	void update(float dt);
 	void render();
 	void renderGUI();
-	void shutdown();
 	~Application();
 
 	void onKeyDown(int key, int scancode);
@@ -77,8 +72,16 @@ public:
 	void onWindowSize(int width, int height);
 
 private:
-	void loadDicomPreviewSlice(const DicomAcquisitionSummary& acquisition, int sliceIndex);
-	void updateDicomPreviewTexture();
-	void releaseDicomVolumeTexture();
-	void uploadDicomVolumeTexture();
+	void renderDataSection();
+	void renderPreviewSection();
+	void renderRenderingSection();
+
+	void inspectFolder();
+	void selectAcquisition(int index);
+	void resetDicomVolume();
+	void loadSelectedVolume();
+	bool uploadDicomVolumeTexture(std::string& errorMessage);
+
+	void loadPreviewSlice(int sliceIndex, bool resetWindowFromFile);
+	void updatePreviewTexture();
 };

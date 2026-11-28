@@ -33,7 +33,7 @@ pixel = background * exp( - sum_over_samples( sigma(HU) * stepSize ) )
 
 ### Current state vs. target (as of 2026-11-28)
 
-- `res/shaders/dicom_volume.fs` does absorption-only ray marching in **physical units**: the step length is in mm of patient space (`u_step_mm`) and sigma is in 1/mm (`u_absorption_per_mm`); the local-to-mm matrix L is built from the same half-axis vectors as the volume model matrix (Render CT volume code in `application.cpp`). Density still comes from the **window center/width** mapping (0..1) times that single sigma, not yet from a transfer function. Replacing that with the 1D lookup texture is the next main step; its sigma values must be per mm.
+- `res/shaders/dicom_volume.fs` does absorption-only ray marching in **physical units**: the step length is in mm of patient space (`u_step_mm`) and sigma is in 1/mm (`u_absorption_per_mm`); the local-to-mm matrix L is built from the same half-axis vectors as the volume model matrix (`buildVolumeModelMatrix` in `application.cpp`). Density still comes from the **window center/width** mapping (0..1) times that single sigma, not yet from a transfer function. Replacing that with the 1D lookup texture is the next main step; its sigma values must be per mm.
 
 ## 3. Build and run
 
@@ -55,7 +55,7 @@ Target: `ACG`, the interactive application (startup project in the generated `bu
 Run:
 
 - `ACG` must run with the **repository root as working directory** (it loads `res/...` with relative paths). Visual Studio is already configured for this (`VS_DEBUGGER_WORKING_DIRECTORY`). From a terminal: `cd` to the repo root and run `build\Debug\ACG.exe`.
-- In the app, use the **DICOM CT Folder Inspection** panel: enter a folder → **Inspect** → pick acquisition → **Assemble CPU volume** → **Upload 3D texture to GPU** → **Render CT volume**.
+- In the app, open **1. Data**: enter a folder → **Inspect** → pick an acquisition → **Load volume** (assembles, uploads and displays it; blocks the UI for a few seconds). **2. Slice preview** shows one slice; **3. Rendering** has the live window center/width (2D and 3D), absorption (per mm) and step size (mm).
 - Test data lives in `res/DICOM/` (local, not committed; e.g. `series-000003` has two acquisitions with 217 and 284 slices).
 
 There is no automated test suite; "testing" means building and checking behavior in the app.
@@ -67,17 +67,17 @@ There is no automated test suite; "testing" means building and checking behavior
 | DICOM header reading, series/acquisition grouping, slice ordering, geometry validation | `src/dicom/dicom_loader.{h,cpp}` | `DicomLoader::inspectFolder` (internal: `SliceHeader`, `readSlice`, `sliceNormal`, `summarizeAcquisition`), structs `DicomAcquisitionSummary`, `DicomFolderInspection` |
 | Pixel decoding (8/16-bit monochrome, rescale → HU, padding → air −1000 HU) | `src/dicom/dicom_loader.cpp` | `DicomLoader::decodeMonochromeSlice`, struct `DicomSlicePixels` |
 | Volume assembly on CPU (stack decoded slices in sorted order) | `src/dicom/dicom_loader.cpp` | `DicomLoader::assembleVolume`, struct `DicomVolume` |
-| GPU upload (`GL_R32F` volume of HU values, size checks) | `src/application.cpp` | `Application::uploadDicomVolumeTexture`, `releaseDicomVolumeTexture` |
-| Model matrix (DICOM orientation/spacing, LPS → scene rotation) | `src/application.cpp` | **Render CT volume** button code in `renderGUI` |
+| GPU upload (`GL_R32F` volume of HU values, size checks, GL error check) | `src/application.cpp` | `Application::uploadDicomVolumeTexture`, `resetDicomVolume` |
+| Model matrix + local-to-mm matrix L (DICOM orientation/spacing, LPS → scene rotation) | `src/application.cpp` | `buildVolumeModelMatrix` (pure function, anonymous namespace) |
 | Rendering: material + uniforms | `src/graphics/material.{h,cpp}` | `VolumeMaterial` (`useDicomVolume`, `clearDicomVolume`; not drawn while no CT texture is set) |
 | Rendering: ray marcher | `res/shaders/basic.vs`, `res/shaders/dicom_volume.fs` | |
-| GUI (DICOM panel, 2D slice preview, window controls) | `src/application.cpp` | `Application::renderGUI`, `loadDicomPreviewSlice`, `updateDicomPreviewTexture` |
+| GUI (sections 1. Data, 2. Slice preview, 3. Rendering) and workflow | `src/application.cpp` | `renderGUI` → `renderDataSection`/`renderPreviewSection`/`renderRenderingSection`; `inspectFolder`, `selectAcquisition`, `loadSelectedVolume`, `loadPreviewSlice`, `updatePreviewTexture`. Window/absorption/step values live in `VolumeMaterial`. |
 | Framework (camera, scene nodes, mesh, shader, texture) | `src/framework/`, `src/graphics/` | |
 | Build | `CMakeLists.txt` | |
 | Change log | `Agent_Timeline.md` | |
 | Code audit (2026-11-28) and agreed cleanup order | `docs/Copilot_Code_Audit.md` | |
 
-**Agreed cleanup order** (details in `docs/Copilot_Code_Audit.md`): 1) remove VDB (done 2026-11-28) · 2) remove report/CLI (done 2026-11-28) · 3) make the repository buildable from a fresh clone (done 2026-11-28: vcpkg manifest) · 4) simplify the reader and rename it to `DicomLoader` (done 2026-11-28) · 5) padding as air (done 2026-11-28) · 6) physical units in the shader (done 2026-11-28) · 7) one-button GUI · 8) transfer function with an HU histogram · 9) optional extras.
+**Agreed cleanup order** (details in `docs/Copilot_Code_Audit.md`): 1) remove VDB (done 2026-11-28) · 2) remove report/CLI (done 2026-11-28) · 3) make the repository buildable from a fresh clone (done 2026-11-28: vcpkg manifest) · 4) simplify the reader and rename it to `DicomLoader` (done 2026-11-28) · 5) padding as air (done 2026-11-28) · 6) physical units in the shader (done 2026-11-28) · 7) one-button GUI (done 2026-11-28) · 8) transfer function with an HU histogram · 9) optional extras.
 
 ## 5. Standing rules
 

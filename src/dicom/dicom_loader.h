@@ -78,8 +78,8 @@ struct DicomVolume
 	std::array<double, 3> originMm{};
 	std::array<double, 6> orientation{};
 	std::array<double, 3> sliceStepVectorMm{};
-	double rowSpacingMm = 0.0;
-	double columnSpacingMm = 0.0;
+	double rowSpacingMm = 0.0;     // Pixel Spacing[0]: distance BETWEEN ROWS, i.e. along y (the column direction)
+	double columnSpacingMm = 0.0;  // Pixel Spacing[1]: distance between columns, i.e. along x (the row direction)
 	double minimumValue = 0.0;         // value range of the non-padding voxels
 	double maximumValue = 0.0;
 	bool hasNonPaddingVoxels = false;

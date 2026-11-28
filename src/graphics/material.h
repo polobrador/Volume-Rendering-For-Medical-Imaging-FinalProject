@@ -36,14 +36,15 @@ public:
 	glm::vec3 halfAxisYMm = glm::vec3(1.f);
 	glm::vec3 halfAxisZMm = glm::vec3(1.f);
 	// 0 means no CT volume is loaded; the volume is then not drawn.
-	GLuint dicomIntensityTexture = 0;
-	float dicomWindowCenter = 40.f;
-	float dicomWindowWidth = 350.f;
+	GLuint ctVolumeTexture = 0;
+	// CT display window in HU, shared by the 3D view and the 2D slice preview.
+	// Edited live from the GUI's "3. Rendering" section.
+	float windowCenter = 40.f;
+	float windowWidth = 350.f;
 
 	void setUniforms(Camera* camera, glm::mat4 model) override;
 	void render(Mesh* mesh, glm::mat4 model, Camera* camera) override;
-	void useDicomVolume(GLuint intensityTexture,
-		float windowCenter, float windowWidth, float stepMm,
+	void useDicomVolume(GLuint ctVolumeTexture, float stepMm,
 		const glm::vec3& halfAxisXMm, const glm::vec3& halfAxisYMm, const glm::vec3& halfAxisZMm);
 	void clearDicomVolume();
 

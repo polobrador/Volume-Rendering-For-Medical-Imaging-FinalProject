@@ -13,7 +13,8 @@
 
 // Globals
 Application* app;
-Application* Application::instance = new Application();
+// Set to the real application in Application::init().
+Application* Application::instance = nullptr;
 
 void renderGUI(GLFWwindow* window, Application* app) 
 {
@@ -27,7 +28,7 @@ void renderGUI(GLFWwindow* window, Application* app)
 		ImGui::Begin("Controls");
 
 		ImGui::Text("Application average %.3f ms/frame (%.1f FPS)", 1000.0f / io.Framerate, io.Framerate);
-		if (ImGui::TreeNodeEx("Debugger", ImGuiTreeNodeFlags_DefaultOpen)) {
+		if (ImGui::TreeNodeEx("Debugger")) {
 			ImGui::Checkbox("View wireframe", &app->flag_wireframe);
 			ImGui::Checkbox("View grid", &app->flag_grid);
 			if (ImGui::IsMousePosValid())
