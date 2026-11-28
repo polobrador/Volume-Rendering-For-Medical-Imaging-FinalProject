@@ -228,3 +228,33 @@ This file records project changes made with the coding agent and why they were m
   - With a window wide enough to include −1000 HU (e.g. a lung window), the padding region now absorbs exactly like the air inside the scan, where before it was skipped.
   - In a MONOCHROME1 preview, padding now shows like air instead of forced black.
   - The padding value shown in the GUI is taken from the first slice only. A series whose slices use different padding values is still converted correctly per slice, but the GUI shows only the first value.
+
+### Physical units in the CT shader (cleanup step 6)
+
+- **Files:** `res/shaders/dicom_volume.fs`, `src/graphics/material.h`, `src/graphics/material.cpp`, `src/application.cpp` (Render CT volume code), `CLAUDE.md`.
+- **What changed:**
+  - **Shader:** it now steps along each ray a fixed distance **in millimetres** and adds `density × sigma × stepMm`. sigma is in 1/mm. The old `u_step_size`/`u_abs_coeff` uniforms are replaced by `u_step_mm`, `u_absorption_per_mm` and three half-axis vectors (`u_half_axis_x/y/z_mm`), which together form the local-to-mm matrix L.
+  - **One source for L and the model matrix:** the Render CT volume code computes the three half-axis vectors in mm once. The same vectors build the model matrix (`model = patientToWorld × modelScale × L`) and are passed to the shader as L, so the two can never disagree.
+  - **GUI:** the material panel has **Absorption (per mm)** (logarithmic, 0.0001–0.05, shown as `%.4f`, default 0.002) and **Step size (mm)** (logarithmic, 0.05–5, shown as `%.2f`). The step defaults to half the smallest voxel spacing.
+- **Why (concepts):**
+  - **Beer-Lambert in physical units:** light passing through a material is attenuated as `I = I0 × exp(−∫ sigma(x) dx)`, where sigma is the attenuation per unit length and the integral runs along the ray in real distance. Our ray marcher approximates the integral with a sum: `opticalThickness = Σ sigma(sample) × stepLengthMm`, then `pixel = background × exp(−opticalThickness)`. This only means something if `stepLengthMm` really is a length in mm, and sigma is per mm.
+  - **Why local units were wrong:** the proxy cube spans −1..1 on every axis, whatever the real size of the volume. Our CT has **0.9 × 0.9 × 2.5 mm voxels**, and series-000003 acquisition 2 is a **non-cubic 462 × 462 × 710 mm** box. So one local unit was 231 mm front–back and left–right, but 355 mm head–feet. The old shader added `density × 0.5 × localStep`, which works out to 0.0022 per mm for a front view but only 0.0014 per mm for a top view. The same tissue looked about 1.5× more absorbing from the front than from above, and a thin slab would have absorbed like a thick one.
+  - **How the conversion works:** the local-to-mm matrix L has the volume's half edge vectors in mm as its columns, so a local vector `d` is `|L·d|` mm long. Per ray (direction `rayDir`, normalized in local space) the shader computes once:
+    ```
+    mmPerLocalUnit = length(L * rayDir)
+    stepLocal      = stepMm / mmPerLocalUnit      // move this far in local space
+    opticalThickness += density * sigmaPerMm * stepMm   // per sample
+    ```
+    The rotation from patient to scene space and the uniform scale that fits the volume into the scene don't change ratios of lengths, so L without them is exact.
+- **Chosen numbers:**
+  - **Default sigma 0.002 per mm.** The default camera looks from the front, where the old shader was equivalent to about 0.0022 per mm. 0.002 therefore keeps the default view looking nearly the same.
+  - **Slider range 0.0001–0.05 per mm.** Over a 460 mm path at density 1, the minimum gives optical thickness ≈ 0.05 (nearly transparent) and the maximum ≈ 23 (black). For reference, real water at about 70 keV attenuates about 0.02 per mm. Our density is still a 0–1 window value, so the number is not yet physical; the transfer function (step 8) will make it so.
+  - **Default step: half the smallest voxel spacing** (0.45 mm for 0.9 mm pixels), so no voxel is skipped in any direction.
+- **How to test:**
+  1. **Step-size independence:** Render CT volume, then set **Step size (mm)** to 0.45, 0.9 and 0.2. The image should barely change, because the integral does not depend on the step; only sampling noise (fine stripes, edge detail) differs. Before this change, the step was in local units, and the absorption was tied to it through the same unit mix-up.
+  2. **Direction independence:** orbit from the front view to a top-down view along the body axis, then to a side view. Brightness should change only because the anatomy is thicker or thinner in that direction, not because of the direction itself. Before, a head–feet ray absorbed about 1.5× less per mm on this data.
+- **Limitations:**
+  - The default step doubles the samples per ray compared with before (0.45 mm instead of about 0.9 mm). If the frame rate drops on a weak GPU, raise **Step size (mm)**.
+  - The last partial step before the ray exits the box is ignored, as before (an error below one step length).
+  - Density is still the window mapping, not physical attenuation.
+  - Not checked by running the app: the visual tests above.

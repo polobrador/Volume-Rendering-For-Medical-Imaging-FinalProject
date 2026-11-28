@@ -29,9 +29,12 @@ void VolumeMaterial::setUniforms(Camera* camera, glm::mat4 model)
 	this->shader->setUniform("u_model", model);
 
 	this->shader->setUniform("u_background_color", Application::instance->background_color);
-	this->shader->setUniform("u_abs_coeff", this->abs_coeff);
+	this->shader->setUniform("u_absorption_per_mm", this->absorptionPerMm);
 	this->shader->setUniform("u_local_camera_position", local_camera_pos);
-	this->shader->setUniform("u_step_size", this->dicomStepSize);
+	this->shader->setUniform("u_step_mm", this->stepMm);
+	this->shader->setUniform("u_half_axis_x_mm", this->halfAxisXMm);
+	this->shader->setUniform("u_half_axis_y_mm", this->halfAxisYMm);
+	this->shader->setUniform("u_half_axis_z_mm", this->halfAxisZMm);
 	this->shader->setUniform("u_volume_texture", 0);
 	this->shader->setUniform("u_window_center", this->dicomWindowCenter);
 	this->shader->setUniform("u_window_width", this->dicomWindowWidth);
@@ -68,17 +71,23 @@ void VolumeMaterial::renderInMenu()
 		ImGui::Text("No CT volume loaded");
 	else
 		ImGui::Text("Active source: DICOM CT (absorption-only, windowed density)");
-	ImGui::SliderFloat("Absorption coefficient", &abs_coeff, 0.0, 5.0);
-	ImGui::SliderFloat("DICOM step size", &this->dicomStepSize, 0.001f, 0.1f);
+	ImGui::SliderFloat("Absorption (per mm)", &this->absorptionPerMm, 0.0001f, 0.05f, "%.4f",
+		ImGuiSliderFlags_Logarithmic);
+	ImGui::SliderFloat("Step size (mm)", &this->stepMm, 0.05f, 5.f, "%.2f",
+		ImGuiSliderFlags_Logarithmic);
 }
 
 void VolumeMaterial::useDicomVolume(GLuint intensityTexture,
-	float windowCenter, float windowWidth, float stepSize)
+	float windowCenter, float windowWidth, float stepMm,
+	const glm::vec3& halfAxisXMm, const glm::vec3& halfAxisYMm, const glm::vec3& halfAxisZMm)
 {
 	this->dicomIntensityTexture = intensityTexture;
 	this->dicomWindowCenter = windowCenter;
 	this->dicomWindowWidth = std::max(1.f, windowWidth);
-	this->dicomStepSize = stepSize;
+	this->stepMm = stepMm;
+	this->halfAxisXMm = halfAxisXMm;
+	this->halfAxisYMm = halfAxisYMm;
+	this->halfAxisZMm = halfAxisZMm;
 }
 
 void VolumeMaterial::clearDicomVolume()

@@ -268,64 +268,41 @@ void Application::renderGUI()
                             this->dicomGpuTextureMiB);
                         if (ImGui::Button("Render CT volume"))
                         {
-                            const std::array<double, 3> columnVector = {
-                                this->dicomVolume.orientation[0] *
-                                    this->dicomVolume.columnSpacingMm * this->dicomVolume.width,
-                                this->dicomVolume.orientation[1] *
-                                    this->dicomVolume.columnSpacingMm * this->dicomVolume.width,
-                                this->dicomVolume.orientation[2] *
-                                    this->dicomVolume.columnSpacingMm * this->dicomVolume.width
-                            };
-                            const std::array<double, 3> rowVector = {
-                                this->dicomVolume.orientation[3] *
-                                    this->dicomVolume.rowSpacingMm * this->dicomVolume.height,
-                                this->dicomVolume.orientation[4] *
-                                    this->dicomVolume.rowSpacingMm * this->dicomVolume.height,
-                                this->dicomVolume.orientation[5] *
-                                    this->dicomVolume.rowSpacingMm * this->dicomVolume.height
-                            };
-                            const std::array<double, 3>& sliceVector =
-                                this->dicomVolume.sliceStepVectorMm;
-                            const double columnLength = std::sqrt(
-                                columnVector[0] * columnVector[0] +
-                                columnVector[1] * columnVector[1] +
-                                columnVector[2] * columnVector[2]);
-                            const double rowLength = std::sqrt(
-                                rowVector[0] * rowVector[0] +
-                                rowVector[1] * rowVector[1] +
-                                rowVector[2] * rowVector[2]);
-                            const double sliceLength = std::sqrt(
-                                sliceVector[0] * sliceVector[0] +
-                                sliceVector[1] * sliceVector[1] +
-                                sliceVector[2] * sliceVector[2]) * this->dicomVolume.depth;
-                            const double maximumExtent =
-                                std::max({ columnLength, rowLength, sliceLength });
-                            const float modelScale = static_cast<float>(2.0 / maximumExtent);
+                            const DicomVolume& v = this->dicomVolume;
+                            // Full edge vectors of the volume box in patient space (mm):
+                            // x = along a row (across columns), y = down the columns
+                            // (across rows), z = across all slices.
+                            const glm::dvec3 rowDirection(v.orientation[0], v.orientation[1], v.orientation[2]);
+                            const glm::dvec3 columnDirection(v.orientation[3], v.orientation[4], v.orientation[5]);
+                            const glm::dvec3 sliceStep(v.sliceStepVectorMm[0], v.sliceStepVectorMm[1], v.sliceStepVectorMm[2]);
+                            // The proxy cube spans -1..1 on each local axis, so one local unit is
+                            // HALF an edge. These half-axis vectors are the single source for both
+                            // the model matrix (below) and the shader's local-to-mm matrix L.
+                            // model = patientToWorld * scale(modelScale) * L, so L and the model
+                            // matrix can never disagree: they differ only by a rotation and a
+                            // uniform scale, which do not change ratios of lengths.
+                            const glm::vec3 halfAxisXMm(rowDirection * (v.columnSpacingMm * v.width * 0.5));
+                            const glm::vec3 halfAxisYMm(columnDirection * (v.rowSpacingMm * v.height * 0.5));
+                            const glm::vec3 halfAxisZMm(sliceStep * (static_cast<double>(v.depth) * 0.5));
+
+                            // Fit the longest edge (2 x half axis) into 2 scene units.
+                            const float maximumHalfExtent = std::max({ glm::length(halfAxisXMm),
+                                glm::length(halfAxisYMm), glm::length(halfAxisZMm) });
+                            const float modelScale = 1.f / maximumHalfExtent;
                             glm::mat4 model(1.f);
-                            model[0] = glm::vec4(
-                                static_cast<float>(columnVector[0]) * modelScale * 0.5f,
-                                static_cast<float>(columnVector[1]) * modelScale * 0.5f,
-                                static_cast<float>(columnVector[2]) * modelScale * 0.5f, 0.f);
-                            model[1] = glm::vec4(
-                                static_cast<float>(rowVector[0]) * modelScale * 0.5f,
-                                static_cast<float>(rowVector[1]) * modelScale * 0.5f,
-                                static_cast<float>(rowVector[2]) * modelScale * 0.5f, 0.f);
-                            model[2] = glm::vec4(
-                                static_cast<float>(sliceVector[0] * this->dicomVolume.depth) *
-                                    modelScale * 0.5f,
-                                static_cast<float>(sliceVector[1] * this->dicomVolume.depth) *
-                                    modelScale * 0.5f,
-                                static_cast<float>(sliceVector[2] * this->dicomVolume.depth) *
-                                    modelScale * 0.5f, 0.f);
-                            const unsigned int maximumDimension = std::max({
-                                this->dicomVolume.width,
-                                this->dicomVolume.height,
-                                this->dicomVolume.depth });
+                            model[0] = glm::vec4(halfAxisXMm * modelScale, 0.f);
+                            model[1] = glm::vec4(halfAxisYMm * modelScale, 0.f);
+                            model[2] = glm::vec4(halfAxisZMm * modelScale, 0.f);
+
+                            // Default ray step: half the smallest voxel spacing, so no voxel is skipped.
+                            const double smallestSpacingMm = std::min({ v.columnSpacingMm,
+                                v.rowSpacingMm, glm::length(sliceStep) });
                             this->volumeMaterial->useDicomVolume(
                                 this->dicomVolumeTexture,
                                 this->dicomWindowCenter,
                                 this->dicomWindowWidth,
-                                2.f / static_cast<float>(maximumDimension));
+                                static_cast<float>(0.5 * smallestSpacingMm),
+                                halfAxisXMm, halfAxisYMm, halfAxisZMm);
                             // DICOM geometry is in patient LPS space (+x left, +y posterior,
                             // +z superior), but the scene is Y-up with the default camera on +Z.
                             // Rotate patient space so superior -> +Y (upright torso),

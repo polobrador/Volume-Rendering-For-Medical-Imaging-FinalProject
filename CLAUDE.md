@@ -33,7 +33,7 @@ pixel = background * exp( - sum_over_samples( sigma(HU) * stepSize ) )
 
 ### Current state vs. target (as of 2026-11-28)
 
-- `res/shaders/dicom_volume.fs` already does absorption-only ray marching, but density comes from the **window center/width** mapping times a single `u_abs_coeff`, not yet from a transfer function. Replacing that with the 1D lookup texture is the next main step.
+- `res/shaders/dicom_volume.fs` does absorption-only ray marching in **physical units**: the step length is in mm of patient space (`u_step_mm`) and sigma is in 1/mm (`u_absorption_per_mm`); the local-to-mm matrix L is built from the same half-axis vectors as the volume model matrix (Render CT volume code in `application.cpp`). Density still comes from the **window center/width** mapping (0..1) times that single sigma, not yet from a transfer function. Replacing that with the 1D lookup texture is the next main step; its sigma values must be per mm.
 
 ## 3. Build and run
 
@@ -77,7 +77,7 @@ There is no automated test suite; "testing" means building and checking behavior
 | Change log | `Agent_Timeline.md` | |
 | Code audit (2026-11-28) and agreed cleanup order | `docs/Copilot_Code_Audit.md` | |
 
-**Agreed cleanup order** (details in `docs/Copilot_Code_Audit.md`): 1) remove VDB (done 2026-11-28) · 2) remove report/CLI (done 2026-11-28) · 3) make the repository buildable from a fresh clone (done 2026-11-28: vcpkg manifest) · 4) simplify the reader and rename it to `DicomLoader` (done 2026-11-28) · 5) padding as air (done 2026-11-28) · 6) physical units in the shader · 7) one-button GUI · 8) transfer function with an HU histogram · 9) optional extras.
+**Agreed cleanup order** (details in `docs/Copilot_Code_Audit.md`): 1) remove VDB (done 2026-11-28) · 2) remove report/CLI (done 2026-11-28) · 3) make the repository buildable from a fresh clone (done 2026-11-28: vcpkg manifest) · 4) simplify the reader and rename it to `DicomLoader` (done 2026-11-28) · 5) padding as air (done 2026-11-28) · 6) physical units in the shader (done 2026-11-28) · 7) one-button GUI · 8) transfer function with an HU histogram · 9) optional extras.
 
 ## 5. Standing rules
 

@@ -27,17 +27,24 @@ public:
 	VolumeMaterial(glm::vec4 color = glm::vec4(1.f));
 	~VolumeMaterial();
 
-	float abs_coeff = 0.5;
+	// Absorption coefficient sigma in 1/mm (multiplied by the windowed density 0..1).
+	float absorptionPerMm = 0.002f;
+	// Ray-marching step length in mm (patient space).
+	float stepMm = 0.5f;
+	// Half edge vectors of the volume in mm: columns of the local-to-mm matrix L.
+	glm::vec3 halfAxisXMm = glm::vec3(1.f);
+	glm::vec3 halfAxisYMm = glm::vec3(1.f);
+	glm::vec3 halfAxisZMm = glm::vec3(1.f);
 	// 0 means no CT volume is loaded; the volume is then not drawn.
 	GLuint dicomIntensityTexture = 0;
 	float dicomWindowCenter = 40.f;
 	float dicomWindowWidth = 350.f;
-	float dicomStepSize = 0.004f;
 
 	void setUniforms(Camera* camera, glm::mat4 model) override;
 	void render(Mesh* mesh, glm::mat4 model, Camera* camera) override;
 	void useDicomVolume(GLuint intensityTexture,
-		float windowCenter, float windowWidth, float stepSize);
+		float windowCenter, float windowWidth, float stepMm,
+		const glm::vec3& halfAxisXMm, const glm::vec3& halfAxisYMm, const glm::vec3& halfAxisZMm);
 	void clearDicomVolume();
 
 	void renderInMenu() override;
