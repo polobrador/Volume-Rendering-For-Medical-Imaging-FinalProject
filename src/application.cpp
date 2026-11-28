@@ -92,7 +92,7 @@ void Application::renderGUI()
         {
             DicomFolderInspection inspection;
             std::string errorMessage;
-            if (DicomMetadataReader::inspectFolder(this->dicomFolderPath.data(), inspection, errorMessage))
+            if (DicomLoader::inspectFolder(this->dicomFolderPath.data(), inspection, errorMessage))
             {
                 this->dicomFolderInspection = std::move(inspection);
                 this->selectedDicomAcquisition = 0;
@@ -180,7 +180,7 @@ void Application::renderGUI()
                     {
                         DicomVolume assembled;
                         std::string errorMessage;
-                        if (DicomMetadataReader::assembleVolume(selected, assembled, errorMessage))
+                        if (DicomLoader::assembleVolume(selected, assembled, errorMessage))
                         {
                             this->dicomVolume = std::move(assembled);
                             this->dicomVolumeStatus.clear();
@@ -408,7 +408,7 @@ void Application::loadDicomPreviewSlice(const DicomAcquisitionSummary& acquisiti
 
 	DicomSlicePixels decoded;
 	std::string errorMessage;
-	if (!DicomMetadataReader::decodeMonochromeSlice(
+	if (!DicomLoader::decodeMonochromeSlice(
 		acquisition.orderedFiles[static_cast<size_t>(sliceIndex)], decoded, errorMessage))
 	{
 		this->dicomSliceStatus = std::move(errorMessage);

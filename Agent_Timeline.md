@@ -173,3 +173,28 @@ This file records project changes made with the coding agent and why they were m
   - Mac and Linux are not supported.
   - `libraries/` stays in `.gitignore`, so a teammate's old local copy can't be committed by accident.
   - The app was only started, not used: the DICOM load and render still need a manual check.
+
+### Simplified DICOM loader, renamed to DicomLoader (cleanup step 4)
+
+- **Files:** `src/dicom/dicom_loader.h` and `src/dicom/dicom_loader.cpp` (replacing `dicom_metadata_reader.{h,cpp}`), `src/application.h` (include), `src/application.cpp` (3 calls renamed), `CLAUDE.md`. `CMakeLists.txt` needed no change: it compiles every `src/dicom/*.cpp`.
+- **What changed:**
+  - **Size:** the loader `.cpp` went from **837 to 739 lines**. About 200 lines of code were removed and about 100 lines of explanatory comments were added.
+  - **Plain struct:** the string-keyed tag map (`values` with keys like `"32:50"`, `valueFor`, `tagKey`, `metadataFields`) is replaced by a plain `SliceHeader` struct. It has one field per tag the code uses, each commented with its DICOM tag and meaning.
+  - **One normal helper:** `sliceNormal()` (row direction × column direction) replaces three hand-written cross products. Vector maths inside the loader uses glm (`glm::cross`, `glm::dot`, `glm::dvec3` sums).
+  - **Fewer checks in `assembleVolume`:** the second per-slice geometry check and the overflow/`max_size` checks are gone, and so are the geometry fields of `DicomSlicePixels`.
+  - **Error messages:** the Bits Allocated and Bits Stored/High Bit errors are now separate and name the actual values (audit 1.7).
+- **Why:** The tag map hid which header fields matter and made every lookup an opaque string search. The struct now documents the DICOM header we depend on. The repeated geometry and overflow checks added code without adding safety for a 64-bit desktop prototype.
+- **How the loader works (for the presentation):**
+  1. **Scan:** `inspectFolder` walks the folder recursively and reads only the header tags of each file (no pixels) into a `SliceHeader`. Files that are not DICOM, or not CT, are counted and skipped.
+  2. **Group:** slices with the same Series Instance UID + Acquisition Number + Temporal Position belong to one acquisition. One series can hold several scans; series-000003 has two.
+  3. **Sort and validate:** within a group, slices are sorted by Image Position projected onto the slice normal (`dot(position, normal)`), never by file name or Instance Number. The group is accepted as a volume only if every slice has the same size, orientation and pixel spacing, there are no duplicate positions or multi-frame files, and the slices are evenly spaced. Spacing is measured from the positions, not from Slice Thickness. The average 3D step between slices becomes the volume's z axis.
+  4. **Decode:** `decodeMonochromeSlice` lets GDCM decompress the pixels, keeps the Bits Stored bits, sign-extends signed pixels, marks Pixel Padding values, and converts each stored value to HU with `value × Rescale Slope + Rescale Intercept`.
+  5. **Assemble:** `assembleVolume` decodes the slices in sorted order and appends them into one array (column fastest, then row, then slice), ready for the 3D texture upload.
+- **How to test:**
+  - Build, run `ACG`, Inspect `series-000003` and check the same two acquisitions (217 and 284 slices) and spacing values. Then Assemble, Upload and Render: the image should be unchanged.
+  - Verified 2026-11-28 with a throwaway test program: the old reader (from `HEAD`) and the new loader were run on all 5 local series. Their outputs were byte-identical: 10 acquisitions with the same labels, geometry values (17 digits), flags and slice order, and 4 assembled volumes with identical checksums of every HU value and padding byte.
+- **Limitations:**
+  - **Geometry is validated only at inspection.** If DICOM files are changed or replaced on disk between **Inspect** and **Assemble**, the new orientation, spacing or positions are not detected; only a change of image size is caught. That check stays as a buffer-size safety, so the volume array always has exactly rows × columns values per slice.
+  - Without the overflow checks, an absurdly large series (beyond 64-bit sizes) is no longer reported specially. A normal out-of-memory case is still reported through the `bad_alloc` catch.
+  - The multi-frame error message no longer mentions "slice-preview step".
+  - Padding handling is unchanged (cleanup step 5).

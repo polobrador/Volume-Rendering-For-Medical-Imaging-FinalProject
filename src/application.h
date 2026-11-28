@@ -4,7 +4,7 @@
 #include "framework/camera.h"
 #include "framework/scenenode.h"
 #include "framework/light.h"
-#include "dicom/dicom_metadata_reader.h"
+#include "dicom/dicom_loader.h"
 
 #include <array>
 #include <glm/vec2.hpp>

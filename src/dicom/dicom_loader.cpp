@@ -1,9 +1,15 @@
-#include "dicom_metadata_reader.h"
+#include "dicom_loader.h"
 
 #include <gdcmImageReader.h>
 #include <gdcmReader.h>
 #include <gdcmStringFilter.h>
 #include <gdcmTag.h>
+
+#include <glm/vec2.hpp>
+#include <glm/vec3.hpp>
+#include <glm/geometric.hpp>
+#include <glm/common.hpp>
+#include <glm/vector_relational.hpp>
 
 #include <algorithm>
 #include <cctype>
@@ -20,41 +26,62 @@
 
 namespace
 {
-	struct MetadataField
+	// Header fields of one DICOM file that folder inspection needs.
+	struct SliceHeader
 	{
-		uint16_t group;
-		uint16_t element;
-	};
-
-	// Header tags read during folder inspection (pixel decoding reads its own tags).
-	const MetadataField metadataFields[] = {
-		{ 0x0008, 0x0060 }, // Modality
-		{ 0x0008, 0x103e }, // Series Description
-		{ 0x0018, 0x1030 }, // Protocol Name
-		{ 0x0020, 0x0012 }, // Acquisition Number
-		{ 0x0020, 0x0011 }, // Series Number
-		{ 0x0020, 0x0032 }, // Image Position (Patient)
-		{ 0x0020, 0x0037 }, // Image Orientation (Patient)
-		{ 0x0020, 0x0100 }, // Temporal Position Identifier
-		{ 0x0028, 0x0008 }, // Number of Frames
-		{ 0x0028, 0x0010 }, // Rows
-		{ 0x0028, 0x0011 }, // Columns
-		{ 0x0028, 0x0030 }  // Pixel Spacing (row spacing, then column spacing)
+		std::filesystem::path path;
+		std::string seriesKey;          // (0020,000E) Series Instance UID; the folder path if missing
+		std::string modality;           // (0008,0060) Modality, must be "CT"
+		std::string seriesNumber;       // (0020,0011) Series Number (label only)
+		std::string seriesDescription;  // (0008,103E) Series Description (label only)
+		std::string protocolName;       // (0018,1030) Protocol Name (label only)
+		std::string acquisitionNumber;  // (0020,0012) Acquisition Number (grouping)
+		std::string temporalPosition;   // (0020,0100) Temporal Position Identifier (grouping)
+		double numberOfFrames = 1.0;    // (0028,0008) Number of Frames; 1 if missing
+		unsigned int rows = 0;          // (0028,0010) Rows
+		unsigned int columns = 0;       // (0028,0011) Columns
+		bool hasPixelSpacing = false;
+		glm::dvec2 pixelSpacing{};      // (0028,0030) Pixel Spacing: row spacing, column spacing (mm)
+		bool hasPosition = false;
+		glm::dvec3 imagePosition{};     // (0020,0032) Image Position (Patient): first pixel, mm
+		bool hasOrientation = false;
+		glm::dvec3 rowDirection{};      // (0020,0037) Image Orientation (Patient), values 1-3
+		glm::dvec3 columnDirection{};   // (0020,0037) Image Orientation (Patient), values 4-6
+		bool hasSliceCoordinate = false;
+		double sliceCoordinate = 0.0;   // imagePosition projected onto this slice's normal (mm)
 	};
 
 	const gdcm::Tag seriesInstanceUidTag(0x0020, 0x000e);
 	const gdcm::Tag modalityTag(0x0008, 0x0060);
+	const gdcm::Tag seriesNumberTag(0x0020, 0x0011);
+	const gdcm::Tag seriesDescriptionTag(0x0008, 0x103e);
+	const gdcm::Tag protocolNameTag(0x0018, 0x1030);
+	const gdcm::Tag acquisitionNumberTag(0x0020, 0x0012);
+	const gdcm::Tag temporalPositionTag(0x0020, 0x0100);
+	const gdcm::Tag numberOfFramesTag(0x0028, 0x0008);
+	const gdcm::Tag rowsTag(0x0028, 0x0010);
+	const gdcm::Tag columnsTag(0x0028, 0x0011);
+	const gdcm::Tag pixelSpacingTag(0x0028, 0x0030);
+	const gdcm::Tag imagePositionTag(0x0020, 0x0032);
+	const gdcm::Tag imageOrientationTag(0x0020, 0x0037);
 
-	struct SliceMetadata
+	// The slice normal is perpendicular to the image plane: row direction x column direction.
+	glm::dvec3 sliceNormal(const glm::dvec3& rowDirection, const glm::dvec3& columnDirection)
 	{
-		std::filesystem::path path;
-		std::string seriesKey;
-		std::map<std::string, std::string> values;
-		std::vector<double> position;
-		std::vector<double> orientation;
-		double sliceCoordinate = 0.0;
-		bool hasSliceCoordinate = false;
-	};
+		return glm::cross(rowDirection, columnDirection);
+	}
+
+	glm::dvec3 sliceNormal(const SliceHeader& slice)
+	{
+		return sliceNormal(slice.rowDirection, slice.columnDirection);
+	}
+
+	// True when every component of a and b differs by at most tolerance.
+	template <typename Vector>
+	bool nearlyEqual(const Vector& a, const Vector& b, double tolerance)
+	{
+		return glm::all(glm::lessThanEqual(glm::abs(a - b), Vector(tolerance)));
+	}
 
 	std::string makePrintable(const std::string& value)
 	{
@@ -78,6 +105,8 @@ namespace
 		return makePrintable(stringFilter.ToString(tag));
 	}
 
+	// Parses a DICOM multi-value string such as "0.7\0.7" into numbers.
+	// Returns an empty list if any component is not a finite number.
 	std::vector<double> parseComponents(const std::string& value)
 	{
 		std::vector<double> components;
@@ -101,72 +130,6 @@ namespace
 		return components;
 	}
 
-	std::string tagKey(const MetadataField& field)
-	{
-		return std::to_string(field.group) + ":" + std::to_string(field.element);
-	}
-
-	std::string valueFor(const SliceMetadata& slice, uint16_t group, uint16_t element)
-	{
-		const std::string key = std::to_string(group) + ":" + std::to_string(element);
-		const auto value = slice.values.find(key);
-		return value == slice.values.end() ? std::string() : value->second;
-	}
-
-	std::string displayValue(const std::string& value)
-	{
-		return value.empty() ? "<not present>" : value;
-	}
-
-	bool readSlice(const std::filesystem::path& path, SliceMetadata& slice)
-	{
-		slice.path = path;
-		std::set<gdcm::Tag> selectedTags = {
-			seriesInstanceUidTag,
-			modalityTag
-		};
-		for (const MetadataField& field : metadataFields)
-			selectedTags.emplace(field.group, field.element);
-
-		gdcm::Reader reader;
-		const std::string nativePath = path.string();
-		reader.SetFileName(nativePath.c_str());
-		if (!reader.ReadSelectedTags(selectedTags))
-			return false;
-
-		const gdcm::File& file = reader.GetFile();
-		const gdcm::DataSet& dataSet = file.GetDataSet();
-		gdcm::StringFilter stringFilter;
-		stringFilter.SetFile(file);
-
-		slice.seriesKey = tagValue(stringFilter, dataSet, seriesInstanceUidTag);
-		if (slice.seriesKey.empty())
-			slice.seriesKey = path.parent_path().string();
-
-		for (const MetadataField& field : metadataFields)
-		{
-			const gdcm::Tag tag(field.group, field.element);
-			slice.values.emplace(tagKey(field), tagValue(stringFilter, dataSet, tag));
-		}
-
-		slice.position = parseComponents(valueFor(slice, 0x0020, 0x0032));
-		slice.orientation = parseComponents(valueFor(slice, 0x0020, 0x0037));
-		if (slice.position.size() == 3 && slice.orientation.size() == 6)
-		{
-			const double normalX = slice.orientation[1] * slice.orientation[5] -
-				slice.orientation[2] * slice.orientation[4];
-			const double normalY = slice.orientation[2] * slice.orientation[3] -
-				slice.orientation[0] * slice.orientation[5];
-			const double normalZ = slice.orientation[0] * slice.orientation[4] -
-				slice.orientation[1] * slice.orientation[3];
-			slice.sliceCoordinate = slice.position[0] * normalX +
-				slice.position[1] * normalY + slice.position[2] * normalZ;
-			slice.hasSliceCoordinate = std::isfinite(slice.sliceCoordinate);
-		}
-
-		return true;
-	}
-
 	double parseScalar(const std::string& value, double fallback = 0.0)
 	{
 		try
@@ -181,52 +144,104 @@ namespace
 		}
 	}
 
-	bool sameComponents(const std::vector<double>& left,
-		const std::vector<double>& right, double tolerance)
+	unsigned int parseCount(const std::string& value)
 	{
-		if (left.size() != right.size())
+		const double parsed = parseScalar(value);
+		return parsed > 0.0 ? static_cast<unsigned int>(parsed) : 0;
+	}
+
+	// Reads only the header tags listed above (not the pixel data).
+	bool readSlice(const std::filesystem::path& path, SliceHeader& slice)
+	{
+		slice.path = path;
+		const std::set<gdcm::Tag> selectedTags = {
+			seriesInstanceUidTag, modalityTag, seriesNumberTag, seriesDescriptionTag,
+			protocolNameTag, acquisitionNumberTag, temporalPositionTag, numberOfFramesTag,
+			rowsTag, columnsTag, pixelSpacingTag, imagePositionTag, imageOrientationTag
+		};
+
+		gdcm::Reader reader;
+		const std::string nativePath = path.string();
+		reader.SetFileName(nativePath.c_str());
+		if (!reader.ReadSelectedTags(selectedTags))
 			return false;
-		for (size_t index = 0; index < left.size(); ++index)
+
+		const gdcm::File& file = reader.GetFile();
+		const gdcm::DataSet& dataSet = file.GetDataSet();
+		gdcm::StringFilter stringFilter;
+		stringFilter.SetFile(file);
+		auto read = [&](const gdcm::Tag& tag) { return tagValue(stringFilter, dataSet, tag); };
+
+		slice.seriesKey = read(seriesInstanceUidTag);
+		if (slice.seriesKey.empty())
+			slice.seriesKey = path.parent_path().string();
+		slice.modality = read(modalityTag);
+		slice.seriesNumber = read(seriesNumberTag);
+		slice.seriesDescription = read(seriesDescriptionTag);
+		slice.protocolName = read(protocolNameTag);
+		slice.acquisitionNumber = read(acquisitionNumberTag);
+		slice.temporalPosition = read(temporalPositionTag);
+		slice.numberOfFrames = parseScalar(read(numberOfFramesTag), 1.0);
+		slice.rows = parseCount(read(rowsTag));
+		slice.columns = parseCount(read(columnsTag));
+
+		const std::vector<double> spacing = parseComponents(read(pixelSpacingTag));
+		slice.hasPixelSpacing = spacing.size() == 2;
+		if (slice.hasPixelSpacing)
+			slice.pixelSpacing = glm::dvec2(spacing[0], spacing[1]);
+
+		const std::vector<double> position = parseComponents(read(imagePositionTag));
+		slice.hasPosition = position.size() == 3;
+		if (slice.hasPosition)
+			slice.imagePosition = glm::dvec3(position[0], position[1], position[2]);
+
+		const std::vector<double> orientation = parseComponents(read(imageOrientationTag));
+		slice.hasOrientation = orientation.size() == 6;
+		if (slice.hasOrientation)
 		{
-			if (std::abs(left[index] - right[index]) > tolerance)
-				return false;
+			slice.rowDirection = glm::dvec3(orientation[0], orientation[1], orientation[2]);
+			slice.columnDirection = glm::dvec3(orientation[3], orientation[4], orientation[5]);
+		}
+
+		if (slice.hasPosition && slice.hasOrientation)
+		{
+			slice.sliceCoordinate = glm::dot(slice.imagePosition, sliceNormal(slice));
+			slice.hasSliceCoordinate = std::isfinite(slice.sliceCoordinate);
 		}
 		return true;
 	}
 
-	std::string acquisitionGroupKey(const SliceMetadata& slice)
+	// Slices with the same key are stacked together: same series, same
+	// acquisition and same time point.
+	std::string acquisitionGroupKey(const SliceHeader& slice)
 	{
-		const std::string acquisition = valueFor(slice, 0x0020, 0x0012);
-		const std::string temporalPosition = valueFor(slice, 0x0020, 0x0100);
 		return slice.seriesKey + '\x1f' +
-			(acquisition.empty() ? "<unspecified>" : acquisition) + '\x1f' +
-			(temporalPosition.empty() ? "<unspecified>" : temporalPosition);
+			(slice.acquisitionNumber.empty() ? "<unspecified>" : slice.acquisitionNumber) + '\x1f' +
+			(slice.temporalPosition.empty() ? "<unspecified>" : slice.temporalPosition);
 	}
 
-	std::string makeAcquisitionLabel(const std::vector<SliceMetadata>& slices)
+	std::string makeAcquisitionLabel(const std::vector<SliceHeader>& slices)
 	{
-		const SliceMetadata& first = slices.front();
+		const SliceHeader& first = slices.front();
 		std::ostringstream label;
 		label << "CT";
-		const std::string seriesNumber = valueFor(first, 0x0020, 0x0011);
-		const std::string description = valueFor(first, 0x0008, 0x103e);
-		const std::string protocol = valueFor(first, 0x0018, 0x1030);
-		const std::string acquisition = valueFor(first, 0x0020, 0x0012);
-		const std::string temporalPosition = valueFor(first, 0x0020, 0x0100);
-		if (!seriesNumber.empty())
-			label << " series " << seriesNumber;
-		if (!description.empty())
-			label << " - " << description;
-		else if (!protocol.empty())
-			label << " - " << protocol;
-		label << " - acquisition " << displayValue(acquisition);
-		if (!temporalPosition.empty())
-			label << ", time " << temporalPosition;
+		if (!first.seriesNumber.empty())
+			label << " series " << first.seriesNumber;
+		if (!first.seriesDescription.empty())
+			label << " - " << first.seriesDescription;
+		else if (!first.protocolName.empty())
+			label << " - " << first.protocolName;
+		label << " - acquisition "
+			<< (first.acquisitionNumber.empty() ? "<not present>" : first.acquisitionNumber);
+		if (!first.temporalPosition.empty())
+			label << ", time " << first.temporalPosition;
 		label << " (" << slices.size() << " slices)";
 		return label.str();
 	}
 
-	DicomAcquisitionSummary summarizeAcquisition(std::vector<SliceMetadata>& slices)
+	// Sorts the slices of one acquisition in space and checks that they form
+	// a regular grid (same size, orientation and spacing, evenly spaced).
+	DicomAcquisitionSummary summarizeAcquisition(std::vector<SliceHeader>& slices)
 	{
 		DicomAcquisitionSummary summary;
 		summary.sliceCount = slices.size();
@@ -234,85 +249,67 @@ namespace
 		if (slices.empty())
 			return summary;
 
+		// Sort along the normal of the first slice that has position and orientation.
+		// Instance numbers and file names are not used for the order.
 		const auto firstPositioned = std::find_if(slices.begin(), slices.end(),
-			[](const SliceMetadata& slice) { return slice.hasSliceCoordinate; });
-		const bool hasOrientation = firstPositioned != slices.end() &&
-			firstPositioned->orientation.size() == 6;
-		const std::vector<double> referenceOrientation =
-			hasOrientation ? firstPositioned->orientation : std::vector<double>();
-		std::stable_sort(slices.begin(), slices.end(), [hasOrientation, &referenceOrientation](
-			const SliceMetadata& left, const SliceMetadata& right)
+			[](const SliceHeader& slice) { return slice.hasSliceCoordinate; });
+		const bool hasOrientation = firstPositioned != slices.end();
+		const glm::dvec3 referenceRow = hasOrientation ? firstPositioned->rowDirection : glm::dvec3(0.0);
+		const glm::dvec3 referenceColumn = hasOrientation ? firstPositioned->columnDirection : glm::dvec3(0.0);
+		const glm::dvec3 referenceNormal = sliceNormal(referenceRow, referenceColumn);
+		std::stable_sort(slices.begin(), slices.end(), [hasOrientation, &referenceNormal](
+			const SliceHeader& left, const SliceHeader& right)
 		{
-			const bool leftHasPosition = left.position.size() == 3;
-			const bool rightHasPosition = right.position.size() == 3;
-			if (leftHasPosition != rightHasPosition)
-				return leftHasPosition;
-			if (hasOrientation && leftHasPosition)
-			{
-				const double normalX = referenceOrientation[1] * referenceOrientation[5] -
-					referenceOrientation[2] * referenceOrientation[4];
-				const double normalY = referenceOrientation[2] * referenceOrientation[3] -
-					referenceOrientation[0] * referenceOrientation[5];
-				const double normalZ = referenceOrientation[0] * referenceOrientation[4] -
-					referenceOrientation[1] * referenceOrientation[3];
-				const double leftCoordinate = left.position[0] * normalX +
-					left.position[1] * normalY + left.position[2] * normalZ;
-				const double rightCoordinate = right.position[0] * normalX +
-					right.position[1] * normalY + right.position[2] * normalZ;
-				return leftCoordinate < rightCoordinate;
-			}
+			if (left.hasPosition != right.hasPosition)
+				return left.hasPosition;
+			if (hasOrientation && left.hasPosition)
+				return glm::dot(left.imagePosition, referenceNormal) <
+					glm::dot(right.imagePosition, referenceNormal);
 			return left.path < right.path;
 		});
 
-		const SliceMetadata& first = slices.front();
-		const double rowsValue = parseScalar(valueFor(first, 0x0028, 0x0010));
-		const double columnsValue = parseScalar(valueFor(first, 0x0028, 0x0011));
-		summary.rows = rowsValue > 0.0 ? static_cast<unsigned int>(rowsValue) : 0;
-		summary.columns = columnsValue > 0.0 ? static_cast<unsigned int>(columnsValue) : 0;
-		const std::vector<double> pixelSpacing =
-			parseComponents(valueFor(first, 0x0028, 0x0030));
-		if (pixelSpacing.size() == 2)
+		const SliceHeader& first = slices.front();
+		summary.rows = first.rows;
+		summary.columns = first.columns;
+		if (first.hasPixelSpacing)
 		{
-			summary.rowSpacingMm = pixelSpacing[0];
-			summary.columnSpacingMm = pixelSpacing[1];
+			summary.rowSpacingMm = first.pixelSpacing.x;
+			summary.columnSpacingMm = first.pixelSpacing.y;
 		}
 		if (hasOrientation)
 		{
-			for (size_t index = 0; index < summary.orientation.size(); ++index)
-				summary.orientation[index] = referenceOrientation[index];
+			summary.orientation = { referenceRow.x, referenceRow.y, referenceRow.z,
+				referenceColumn.x, referenceColumn.y, referenceColumn.z };
 		}
-		if (first.position.size() == 3)
-		{
-			for (size_t index = 0; index < summary.originMm.size(); ++index)
-				summary.originMm[index] = first.position[index];
-		}
+		if (first.hasPosition)
+			summary.originMm = { first.imagePosition.x, first.imagePosition.y, first.imagePosition.z };
 
-		bool consistentGeometry = hasOrientation && first.position.size() == 3 &&
+		// Every slice must match the first one in size, orientation and pixel spacing.
+		bool consistentGeometry = hasOrientation && first.hasPosition &&
 			summary.rows > 0 && summary.columns > 0 &&
 			summary.rowSpacingMm > 0.0 && summary.columnSpacingMm > 0.0;
 		std::vector<double> coordinates;
-		std::vector<double> referenceSpacing = pixelSpacing;
-		size_t multiFrameCount = 0;
-		for (const SliceMetadata& slice : slices)
+		for (const SliceHeader& slice : slices)
 		{
-			const double frameCount = parseScalar(valueFor(slice, 0x0028, 0x0008), 1.0);
-			if (frameCount > 1.0)
-				++multiFrameCount;
+			if (slice.numberOfFrames > 1.0)
+				++summary.multiFrameInstanceCount;
 
 			consistentGeometry = consistentGeometry &&
-				parseScalar(valueFor(slice, 0x0028, 0x0010)) == summary.rows &&
-				parseScalar(valueFor(slice, 0x0028, 0x0011)) == summary.columns &&
-				sameComponents(slice.orientation, referenceOrientation, 1e-4) &&
-				sameComponents(parseComponents(valueFor(slice, 0x0028, 0x0030)),
-					referenceSpacing, 1e-5) &&
-				slice.position.size() == 3;
+				slice.rows == summary.rows &&
+				slice.columns == summary.columns &&
+				slice.hasOrientation &&
+				nearlyEqual(slice.rowDirection, referenceRow, 1e-4) &&
+				nearlyEqual(slice.columnDirection, referenceColumn, 1e-4) &&
+				slice.hasPixelSpacing == first.hasPixelSpacing &&
+				nearlyEqual(slice.pixelSpacing, first.pixelSpacing, 1e-5) &&
+				slice.hasPosition;
 
 			summary.orderedFiles.push_back(slice.path);
 			if (slice.hasSliceCoordinate)
 				coordinates.push_back(slice.sliceCoordinate);
 		}
-		summary.multiFrameInstanceCount = multiFrameCount;
 
+		// Slices closer than 0.01 mm along the normal count as the same position.
 		std::sort(coordinates.begin(), coordinates.end());
 		std::vector<double> uniqueCoordinates;
 		for (double coordinate : coordinates)
@@ -324,6 +321,7 @@ namespace
 				++summary.duplicatePositionCount;
 		}
 
+		// Slice spacing comes from the positions, not from Slice Thickness (0018,0050).
 		std::vector<double> gaps;
 		for (size_t index = 1; index < uniqueCoordinates.size(); ++index)
 			gaps.push_back(uniqueCoordinates[index] - uniqueCoordinates[index - 1]);
@@ -339,40 +337,28 @@ namespace
 			summary.hasRegularSliceSpacing =
 				*maximumGap - *minimumGap <= std::max(0.01, summary.meanSliceSpacingMm * 0.01);
 			consistentGeometry = consistentGeometry && summary.hasRegularSliceSpacing;
-			if (uniqueCoordinates.size() >= 2 && referenceOrientation.size() == 6)
-			{
-				std::array<double, 3> totalStep{};
-				bool allPositionsAvailable = true;
-				for (size_t index = 1; index < slices.size(); ++index)
-				{
-					if (slices[index - 1].position.size() != 3 ||
-						slices[index].position.size() != 3)
-					{
-						allPositionsAvailable = false;
-						break;
-					}
-					for (size_t axis = 0; axis < totalStep.size(); ++axis)
-						totalStep[axis] += slices[index].position[axis] -
-							slices[index - 1].position[axis];
-				}
 
+			// The step vector is the average 3D move from one slice to the next.
+			// It also handles series whose slices shift sideways (not only along the normal).
+			if (hasOrientation)
+			{
+				const bool allPositionsAvailable = std::all_of(slices.begin(), slices.end(),
+					[](const SliceHeader& slice) { return slice.hasPosition; });
 				if (allPositionsAvailable)
 				{
-					const double intervalCount = static_cast<double>(slices.size() - 1);
-					for (size_t axis = 0; axis < totalStep.size(); ++axis)
-						summary.sliceStepVectorMm[axis] = totalStep[axis] / intervalCount;
+					glm::dvec3 totalStep(0.0);
+					for (size_t index = 1; index < slices.size(); ++index)
+						totalStep += slices[index].imagePosition - slices[index - 1].imagePosition;
+					const glm::dvec3 meanStep = totalStep / static_cast<double>(slices.size() - 1);
+					summary.sliceStepVectorMm = { meanStep.x, meanStep.y, meanStep.z };
 
+					// Every individual step must be within 1% (at least 0.01 mm) of the mean.
+					const glm::dvec3 tolerance = glm::max(glm::dvec3(0.01), glm::abs(meanStep) * 0.01);
 					for (size_t index = 1; index < slices.size(); ++index)
 					{
-						for (size_t axis = 0; axis < totalStep.size(); ++axis)
-						{
-							const double step = slices[index].position[axis] -
-								slices[index - 1].position[axis];
-							const double tolerance = std::max(0.01,
-								std::abs(summary.sliceStepVectorMm[axis]) * 0.01);
-							if (std::abs(step - summary.sliceStepVectorMm[axis]) > tolerance)
-								consistentGeometry = false;
-						}
+						const glm::dvec3 step = slices[index].imagePosition - slices[index - 1].imagePosition;
+						if (!glm::all(glm::lessThanEqual(glm::abs(step - meanStep), tolerance)))
+							consistentGeometry = false;
 					}
 				}
 				else
@@ -386,16 +372,15 @@ namespace
 			consistentGeometry = false;
 		}
 
-		consistentGeometry = consistentGeometry &&
+		summary.hasConsistentGeometry = consistentGeometry &&
 			summary.duplicatePositionCount == 0 &&
 			summary.multiFrameInstanceCount == 0 &&
 			uniqueCoordinates.size() == slices.size();
-		summary.hasConsistentGeometry = consistentGeometry;
 		return summary;
 	}
 }
 
-bool DicomMetadataReader::inspectFolder(
+bool DicomLoader::inspectFolder(
 	const std::filesystem::path& folderPath,
 	DicomFolderInspection& inspection,
 	std::string& errorMessage)
@@ -415,7 +400,7 @@ bool DicomMetadataReader::inspectFolder(
 	}
 
 	DicomFolderInspection result;
-	std::map<std::string, std::vector<SliceMetadata>> groups;
+	std::map<std::string, std::vector<SliceHeader>> groups;
 	std::filesystem::recursive_directory_iterator iterator(folderPath, pathError);
 	const std::filesystem::recursive_directory_iterator end;
 	if (pathError)
@@ -438,13 +423,13 @@ bool DicomMetadataReader::inspectFolder(
 			iterator->path().filename() == ".DS_Store")
 			continue;
 
-		SliceMetadata slice;
+		SliceHeader slice;
 		if (!readSlice(iterator->path(), slice))
 		{
 			++result.unreadableFiles;
 			continue;
 		}
-		if (valueFor(slice, 0x0008, 0x0060) != "CT")
+		if (slice.modality != "CT")
 		{
 			++result.nonCtFiles;
 			continue;
@@ -477,7 +462,7 @@ bool DicomMetadataReader::inspectFolder(
 	return true;
 }
 
-bool DicomMetadataReader::decodeMonochromeSlice(
+bool DicomLoader::decodeMonochromeSlice(
 	const std::filesystem::path& filePath,
 	DicomSlicePixels& slice,
 	std::string& errorMessage)
@@ -498,11 +483,11 @@ bool DicomMetadataReader::decodeMonochromeSlice(
 	stringFilter.SetFile(reader.GetFile());
 	const gdcm::DataSet& dataSet = reader.GetFile().GetDataSet();
 	const double numberOfFrames = parseScalar(
-		tagValue(stringFilter, dataSet, gdcm::Tag(0x0028, 0x0008)), 1.0);
+		tagValue(stringFilter, dataSet, numberOfFramesTag), 1.0);
 	if (numberOfFrames > 1.0 ||
 		(image.GetNumberOfDimensions() > 2 && image.GetDimension(2) > 1))
 	{
-		errorMessage = "Multi-frame DICOM images are not supported in this slice-preview step.";
+		errorMessage = "Multi-frame DICOM images are not supported.";
 		return false;
 	}
 	if (pixelFormat.GetSamplesPerPixel() != 1)
@@ -518,11 +503,18 @@ bool DicomMetadataReader::decodeMonochromeSlice(
 	const unsigned int bitsAllocated = pixelFormat.GetBitsAllocated();
 	const unsigned int bitsStored = pixelFormat.GetBitsStored();
 	const unsigned int highBit = pixelFormat.GetHighBit();
-	if ((bitsAllocated != 8 && bitsAllocated != 16) ||
-		bitsStored == 0 || bitsStored > bitsAllocated || highBit >= bitsAllocated ||
+	if (bitsAllocated != 8 && bitsAllocated != 16)
+	{
+		errorMessage = "Bits Allocated is " + std::to_string(bitsAllocated) +
+			"; only 8 or 16 bits per pixel are supported.";
+		return false;
+	}
+	if (bitsStored == 0 || bitsStored > bitsAllocated || highBit >= bitsAllocated ||
 		highBit + 1 < bitsStored)
 	{
-		errorMessage = "Only 8-bit or 16-bit DICOM pixel samples are supported.";
+		errorMessage = "Invalid pixel format: Bits Stored " + std::to_string(bitsStored) +
+			" / High Bit " + std::to_string(highBit) + " do not fit in Bits Allocated " +
+			std::to_string(bitsAllocated) + ".";
 		return false;
 	}
 
@@ -536,19 +528,13 @@ bool DicomMetadataReader::decodeMonochromeSlice(
 
 	const unsigned int rows = image.GetRows();
 	const unsigned int columns = image.GetColumns();
-	if (rows == 0 || columns == 0 ||
-		static_cast<size_t>(columns) > std::numeric_limits<size_t>::max() / rows)
+	if (rows == 0 || columns == 0)
 	{
 		errorMessage = "The DICOM image has invalid dimensions.";
 		return false;
 	}
 	const size_t pixelCount = static_cast<size_t>(rows) * columns;
 	const size_t bytesPerSample = bitsAllocated / 8;
-	if (pixelCount > std::numeric_limits<size_t>::max() / bytesPerSample)
-	{
-		errorMessage = "The DICOM image dimensions exceed the supported buffer size.";
-		return false;
-	}
 	const size_t bufferLength = pixelCount * bytesPerSample;
 	if (image.GetBufferLength() < bufferLength)
 	{
@@ -563,6 +549,7 @@ bool DicomMetadataReader::decodeMonochromeSlice(
 		return false;
 	}
 
+	// Modality value (HU for CT) = stored value * Rescale Slope + Rescale Intercept.
 	const double slope = image.GetSlope();
 	const double intercept = image.GetIntercept();
 	if (!std::isfinite(slope) || !std::isfinite(intercept))
@@ -583,29 +570,12 @@ bool DicomMetadataReader::decodeMonochromeSlice(
 	DicomSlicePixels decoded;
 	decoded.rows = rows;
 	decoded.columns = columns;
-	const std::vector<double> position =
-		parseComponents(tagValue(stringFilter, dataSet, gdcm::Tag(0x0020, 0x0032)));
-	const std::vector<double> orientation =
-		parseComponents(tagValue(stringFilter, dataSet, gdcm::Tag(0x0020, 0x0037)));
-	const std::vector<double> pixelSpacing =
-		parseComponents(tagValue(stringFilter, dataSet, gdcm::Tag(0x0028, 0x0030)));
-	if (position.size() == decoded.originMm.size())
-		std::copy(position.begin(), position.end(), decoded.originMm.begin());
-	if (orientation.size() == decoded.orientation.size())
-		std::copy(orientation.begin(), orientation.end(), decoded.orientation.begin());
-	if (pixelSpacing.size() == 2)
-	{
-		decoded.rowSpacingMm = pixelSpacing[0];
-		decoded.columnSpacingMm = pixelSpacing[1];
-	}
-	decoded.hasGeometry = position.size() == decoded.originMm.size() &&
-		orientation.size() == decoded.orientation.size() &&
-		pixelSpacing.size() == 2 &&
-		decoded.rowSpacingMm > 0.0 && decoded.columnSpacingMm > 0.0;
 	decoded.monochrome1 = photometric == "MONOCHROME1";
 	decoded.modalityValues.resize(pixelCount);
 	decoded.paddingMask.assign(pixelCount, 0);
 
+	// Only Bits Stored bits (ending at High Bit) are meaningful; signed pixels
+	// (Pixel Representation 1) are sign-extended from the top stored bit.
 	const unsigned int lowBit = highBit + 1 - bitsStored;
 	const std::uint32_t storedMask = (std::uint32_t{ 1 } << bitsStored) - 1;
 	const std::uint32_t signBit = std::uint32_t{ 1 } << (bitsStored - 1);
@@ -663,59 +633,23 @@ bool DicomMetadataReader::decodeMonochromeSlice(
 	return true;
 }
 
-bool DicomMetadataReader::assembleVolume(
+bool DicomLoader::assembleVolume(
 	const DicomAcquisitionSummary& acquisition,
 	DicomVolume& volume,
 	std::string& errorMessage)
 {
 	errorMessage.clear();
+	// The geometry (size, orientation, spacing, regular slice steps, no duplicates,
+	// single-frame files) was validated once, during folder inspection.
 	if (!acquisition.hasConsistentGeometry)
 	{
 		errorMessage = "The selected acquisition does not have consistent, regular slice geometry.";
 		return false;
 	}
-	if (acquisition.orderedFiles.size() < 2 ||
-		acquisition.orderedFiles.size() != acquisition.sliceCount)
-	{
-		errorMessage = "At least two spatially ordered single-frame slices are required.";
-		return false;
-	}
-	if (acquisition.multiFrameInstanceCount != 0 ||
-		acquisition.duplicatePositionCount != 0 ||
-		acquisition.rows == 0 || acquisition.columns == 0 ||
-		acquisition.rowSpacingMm <= 0.0 || acquisition.columnSpacingMm <= 0.0 ||
-		acquisition.meanSliceSpacingMm <= 0.0)
-	{
-		errorMessage = "The acquisition contains unsupported frames, duplicate positions, or invalid dimensions/spacing.";
-		return false;
-	}
 
-	const size_t width = acquisition.columns;
-	const size_t height = acquisition.rows;
 	const size_t depth = acquisition.orderedFiles.size();
-	if (depth > std::numeric_limits<unsigned int>::max())
-	{
-		errorMessage = "The slice count exceeds the supported volume depth.";
-		return false;
-	}
-	if (width > std::numeric_limits<size_t>::max() / height)
-	{
-		errorMessage = "The volume dimensions exceed the supported memory size.";
-		return false;
-	}
-	const size_t sliceVoxelCount = width * height;
-	if (depth > std::numeric_limits<size_t>::max() / sliceVoxelCount)
-	{
-		errorMessage = "The volume dimensions exceed the supported memory size.";
-		return false;
-	}
+	const size_t sliceVoxelCount = static_cast<size_t>(acquisition.columns) * acquisition.rows;
 	const size_t voxelCount = sliceVoxelCount * depth;
-	if (voxelCount > std::vector<float>().max_size() ||
-		voxelCount > std::vector<unsigned char>().max_size())
-	{
-		errorMessage = "The volume exceeds the supported memory size.";
-		return false;
-	}
 
 	DicomVolume assembled;
 	assembled.width = acquisition.columns;
@@ -738,8 +672,6 @@ bool DicomMetadataReader::assembleVolume(
 		return false;
 	}
 
-	const double positionToleranceMm = std::max(
-		0.02, acquisition.meanSliceSpacingMm * 0.01);
 	double minimumValue = std::numeric_limits<double>::max();
 	double maximumValue = std::numeric_limits<double>::lowest();
 	for (size_t sliceIndex = 0; sliceIndex < depth; ++sliceIndex)
@@ -764,44 +696,14 @@ bool DicomMetadataReader::assembleVolume(
 				" of " + std::to_string(depth) + ": " + decodeError;
 			return false;
 		}
-		if (!decoded.hasGeometry)
-		{
-			errorMessage = "Slice " + std::to_string(sliceIndex + 1) +
-				" is missing required patient-space geometry.";
-			return false;
-		}
+		// Buffer-size safety, not a geometry check: every slice must add exactly
+		// rows x columns values, otherwise the volume array would have the wrong
+		// length and the GPU upload would read past its end.
 		if (decoded.rows != acquisition.rows || decoded.columns != acquisition.columns)
 		{
 			errorMessage = "Slice " + std::to_string(sliceIndex + 1) +
 				" dimensions changed after folder inspection.";
 			return false;
-		}
-		for (size_t index = 0; index < decoded.orientation.size(); ++index)
-		{
-			if (std::abs(decoded.orientation[index] - acquisition.orientation[index]) > 1e-4)
-			{
-				errorMessage = "Slice " + std::to_string(sliceIndex + 1) +
-					" orientation differs from the inspected acquisition.";
-				return false;
-			}
-		}
-		if (std::abs(decoded.rowSpacingMm - acquisition.rowSpacingMm) > 1e-5 ||
-			std::abs(decoded.columnSpacingMm - acquisition.columnSpacingMm) > 1e-5)
-		{
-			errorMessage = "Slice " + std::to_string(sliceIndex + 1) +
-				" pixel spacing differs from the inspected acquisition.";
-			return false;
-		}
-		for (size_t axis = 0; axis < decoded.originMm.size(); ++axis)
-		{
-			const double expectedPosition = acquisition.originMm[axis] +
-				static_cast<double>(sliceIndex) * acquisition.sliceStepVectorMm[axis];
-			if (std::abs(decoded.originMm[axis] - expectedPosition) > positionToleranceMm)
-			{
-				errorMessage = "Slice " + std::to_string(sliceIndex + 1) +
-					" position does not fit the regular volume grid.";
-				return false;
-			}
 		}
 
 		for (size_t index = 0; index < sliceVoxelCount; ++index)
