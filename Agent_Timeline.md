@@ -585,3 +585,27 @@ This file records project changes made with the coding agent and why they were m
 - **How to test:** open `docs/Architecture.md` on GitHub. The Mermaid diagram and both screenshots should render. The function names, defaults and formulas match the code as of commit `c11fb7d`.
 - **Limitations:** the document describes the code at this commit. If the code changes, update it together with this timeline.
 - **Refinement (2026-11-28):** corrected and clarified `docs/Architecture.md`: the X-ray front view is the mirror image of the back view; both effects of the +0.5 texel offset (rounding instead of truncating, no texel-boundary ambiguity); physical units remove only *artificial* dependences and the step size affects only sampling accuracy; a new question on why emission-absorption needs no light sources; and the term DRR (digitally reconstructed radiograph) for X-ray mode.
+
+### macOS OpenGL core-profile support (untested on a Mac)
+
+- **Files:** `src/main.cpp`, `src/framework/utils.cpp`, `src/framework/utils.h`, `CMakeLists.txt`, `README.md`, `docs/Architecture.md`, `CLAUDE.md`, `Agent_Timeline.md`.
+- **What changed:**
+  - `main()` now requests an **OpenGL 4.1 core, forward-compatible** context (`GLFW_CONTEXT_VERSION_MAJOR/MINOR` 4/1, `GLFW_OPENGL_PROFILE = GLFW_OPENGL_CORE_PROFILE`, `GLFW_OPENGL_FORWARD_COMPAT = GL_TRUE`). It used to ask for 3.3 with no profile.
+  - `glewExperimental = GL_TRUE` is set before `glewInit()`, and any pending GL errors are cleared right after it.
+  - Removed the unused `getPath()` (and its CoreFoundation / `getcwd` includes) from `utils.cpp`/`utils.h`.
+  - `CMakeLists.txt` defines `GL_SILENCE_DEPRECATION` on Apple only.
+  - README: new section "macOS (Apple Silicon or Intel), untested" with build steps, notes and a request to report the result. `docs/Architecture.md` (sections 5 and 7) and `CLAUDE.md` now say: Windows tested, macOS expected to work but untested.
+- **Why:**
+  - **Core vs. compatibility profile:** without a profile hint, macOS creates a legacy OpenGL 2.1 context, where `#version 330 core` shaders do not compile. macOS only gives a modern context (4.1, its maximum) when you ask for core + forward-compatible. Core profile also removes the old fixed-function API; our rendering already uses only VAOs/VBOs and shaders, so nothing else had to change.
+  - **Why 4.1 and not 3.3:** the framework's built-in shaders in `shader.cpp` (e.g. the floor grid) are `#version 410 core`. A 3.3 context is not required to compile them. On Windows, the first try with 3.3 got exactly "3.3.0" from the Intel driver, which happened to accept 410 anyway; asking for 4.1 removes that reliance on driver leniency.
+  - **glewExperimental:** makes GLEW load all function pointers in a core context. `glewInit` can leave a harmless error flag (old-style extension query), which the framework's `assert(glGetError() == GL_NO_ERROR)` calls would otherwise catch later in Debug.
+  - **getPath():** on macOS it `chdir`s into the app bundle's Resources folder, which would break our relative `res/...` paths. It was never called; deleting it removes the trap.
+  - **Retina** was already correct: `render()` computes the 3D viewport from the framebuffer size (`DisplaySize * DisplayFramebufferScale`), not the window size.
+- **How to test:**
+  - Windows: build Debug and start `build\Debug\ACG.exe` from the repo root. The console prints `OpenGL version supported 4.1.0 ...` (or newer), both volume shaders load without compile errors, no assert fires. Load a series and check X-ray and emission-absorption modes and the grid look as before.
+  - macOS: follow the README section and report the result to the group.
+- **Verified 2026-11-28 (Windows, Intel Graphics, driver 32.0.101.8356):** the Debug build succeeded with no new warnings in the edited files; the app started with a 4.1.0 core context, loaded `cube.obj` and both volume shaders, compiled the grid shader without errors and kept running with no asserts. Loading a series and rendering it was **not** re-checked interactively in this step.
+- **Limitations:**
+  - **Not tested on a Mac.** Possible issues listed in the README: Retina fonts slightly soft; if the GPU cannot linearly filter the `GL_R32F` 3D texture, the volume looks blocky (fallback would be `GL_R16F`, about ±1 HU).
+  - Some unused framework default shaders in `shader.cpp` (`texture`, `screen`, `textured_quad`, `linear_depth`) still call `texture2D()`, which a strict core-profile compiler rejects. They are not reachable from our code; don't start using them without changing `texture2D` to `texture`.
+  - A GPU/driver without OpenGL 4.1 can no longer create the window (all GPUs since about 2010 support it).

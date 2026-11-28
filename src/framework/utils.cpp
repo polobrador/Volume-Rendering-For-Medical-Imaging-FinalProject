@@ -87,47 +87,6 @@ glm::vec3 transformQuat(const glm::vec3& a, const glm::quat& q)
 //	return SDL_GL_GetProcAddress(name);
 //}
 
-//Retrieve the current path of the application
-#ifdef __APPLE__
-#include "CoreFoundation/CoreFoundation.h"
-#endif
-
-#ifdef _WIN32
-#include <direct.h>
-#define GetCurrentDir _getcwd
-#else
-#include <unistd.h>
-#define GetCurrentDir getcwd
-#endif
-
-std::string getPath()
-{
-	std::string fullpath;
-	// ----------------------------------------------------------------------------
-	// This makes relative paths work in C++ in Xcode by changing directory to the Resources folder inside the .app bundle
-#ifdef __APPLE__
-	CFBundleRef mainBundle = CFBundleGetMainBundle();
-	CFURLRef resourcesURL = CFBundleCopyResourcesDirectoryURL(mainBundle);
-	char path[PATH_MAX];
-	if (!CFURLGetFileSystemRepresentation(resourcesURL, TRUE, (UInt8*)path, PATH_MAX))
-	{
-		// error!
-	}
-	CFRelease(resourcesURL);
-	chdir(path);
-	fullpath = path;
-#else
-	char cCurrentPath[1024];
-	if (!GetCurrentDir(cCurrentPath, sizeof(cCurrentPath)))
-		return "";
-
-	cCurrentPath[sizeof(cCurrentPath) - 1] = '\0';
-	fullpath = cCurrentPath;
-
-#endif    
-	return fullpath;
-}
-
 bool readFile(const std::string& filename, std::string& content)
 {
 	content.clear();

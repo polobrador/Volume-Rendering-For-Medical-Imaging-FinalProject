@@ -37,7 +37,7 @@ pixel = background * exp( - sum_over_samples( sigma(HU) * stepSize ) )
 
 ## 3. Build and run
 
-Windows / Visual Studio 2022 only (Mac and Linux are not tested). Full teammate steps are in `README.md`.
+Windows / Visual Studio 2022 is tested. macOS (Apple Silicon or Intel) is expected to work but untested: the context requests OpenGL 4.1 core + forward-compatible (the newest macOS offers), so shaders must stay at `#version 410 core` or lower and must not use removed compatibility features. Linux is not tested. Full teammate steps (Windows and macOS) are in `README.md`.
 
 - Prerequisites: Visual Studio 2022 ("Desktop development with C++"), CMake, Git, and a local vcpkg clone (bootstrapped once).
 - **All dependencies come from the vcpkg manifest `vcpkg.json`** (manifest mode): glfw3, glew, glm, imgui (`glfw-binding`, `opengl3-binding`), imguizmo and gdcm. Versions are pinned by `builtin-baseline`. There is no `libraries/` folder, no submodule and no `vcpkg install` step. To add or change a dependency, edit `vcpkg.json` and the matching `find_package`/`target_link_libraries` lines in `CMakeLists.txt`.

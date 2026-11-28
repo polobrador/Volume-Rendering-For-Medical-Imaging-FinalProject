@@ -70,6 +70,10 @@ target_compile_definitions(${PROJECT_NAME} PRIVATE
     GLM_ENABLE_EXPERIMENTAL
     GLM_FORCE_QUAT_DATA_XYZW
     GLM_FORCE_QUAT_CTOR_XYZW)
+if(APPLE)
+    # Apple marks OpenGL as deprecated; silence those warnings (OpenGL 4.1 core still works).
+    target_compile_definitions(${PROJECT_NAME} PRIVATE GL_SILENCE_DEPRECATION)
+endif()
 
 set_property(DIRECTORY ${DIR_ROOT} PROPERTY VS_STARTUP_PROJECT ${PROJECT_NAME})
 set_property(TARGET ${PROJECT_NAME} PROPERTY CXX_STANDARD 20)

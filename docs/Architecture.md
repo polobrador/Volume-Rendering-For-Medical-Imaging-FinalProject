@@ -145,7 +145,7 @@ Our rule was **simplicity first**: every team member must be able to explain eve
 - **Supported data:** single-frame, monochrome, 8/16-bit CT with regular slice spacing. Irregular or multi-frame series are refused with a message.
 - **Geometry checks:** done only at inspection; files changed on disk before **Load volume** are not detected (only a change of image size is).
 - **Camera:** the volume disappears if the camera enters the box (back-face culling; audit finding 1.6, not fixed).
-- **Practical:** loading blocks the UI; changing the data requires **Load volume** again. The step size is at least 0.2 mm (frame time not measured). Esc quits immediately. Windows / Visual Studio only; the first configure takes 10–20 min (vcpkg builds the libraries).
+- **Practical:** loading blocks the UI; changing the data requires **Load volume** again. The step size is at least 0.2 mm (frame time not measured). Esc quits immediately. Tested on Windows / Visual Studio only (macOS expected to work, untested); the first configure takes 10–20 min (vcpkg builds the libraries).
 
 ## 6. Likely questions
 
@@ -174,7 +174,8 @@ Our rule was **simplicity first**: every team member must be able to explain eve
 
 ## 7. Build, run, history
 
-- **Build and run:** see [`README.md`](../README.md). In short: install Visual Studio 2022, CMake, Git and vcpkg; then
+- **Platforms:** Windows / Visual Studio 2022 is tested. macOS (Apple Silicon or Intel, OpenGL 4.1 core) is expected to work but untested; its build steps are in the README.
+- **Build and run:** see [`README.md`](../README.md). In short (Windows): install Visual Studio 2022, CMake, Git and vcpkg; then
   `cmake -S . -B build -G "Visual Studio 17 2022" -DCMAKE_TOOLCHAIN_FILE=<vcpkg>/scripts/buildsystems/vcpkg.cmake` and `cmake --build build --config Debug`; run `build\Debug\ACG.exe` from the repository root.
 - **Change history:** [`Agent_Timeline.md`](../Agent_Timeline.md), one entry per step with what changed, why, how to test and limitations.
 - **Code review:** [`docs/Copilot_Code_Audit.md`](Copilot_Code_Audit.md), the audit of the initial DICOM code and the cleanup order that followed.

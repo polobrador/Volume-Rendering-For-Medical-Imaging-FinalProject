@@ -26,8 +26,6 @@ glm::vec3 transformQuat(const glm::vec3& a, const glm::quat& q);
 //check opengl errors
 bool checkGLErrors();
 
-std::string getPath();
-
 //Vector2 getDesktopSize(int display_index = 0);
 
 std::vector<std::string> tokenize(const std::string& source, const char* delimiters, bool process_strings = false);

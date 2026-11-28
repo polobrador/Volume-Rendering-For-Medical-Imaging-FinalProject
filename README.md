@@ -4,7 +4,7 @@ Direct volume rendering of medical CT data (DICOM), built on the course lab fram
 
 ## Build guide (Windows / Visual Studio)
 
-The build is only tested on Windows with Visual Studio 2022. Mac and Linux are not supported by the team.
+The build is tested on Windows with Visual Studio 2022. macOS is expected to work but is untested (see [macOS (Apple Silicon or Intel), untested](#macos-apple-silicon-or-intel-untested)). Linux is not tested.
 
 All libraries (GLFW, GLEW, GLM, Dear ImGui, ImGuizmo and GDCM) are installed automatically by **vcpkg** from `vcpkg.json` in the repository root, at the versions pinned there. Nothing has to be installed by hand except the tools below.
 
@@ -50,6 +50,33 @@ CT test data goes in `res/DICOM/` (ignored by git, never commit it: DICOM files 
 
 - **"CMake: The C Compiler is not able to compile a simple test program"**: the project path is probably too long. Clone it into a shorter folder (for example `C:\dev\`) and try again.
 - **"Could not find a package configuration file provided by ..."**: the `-DCMAKE_TOOLCHAIN_FILE=...` argument is missing or points to the wrong folder. Delete the `build` folder and configure again with the correct vcpkg path.
+
+## macOS (Apple Silicon or Intel), untested
+
+Nobody in the team has built this on a Mac yet. The code requests an OpenGL core profile, which is what macOS needs, so it is expected to work. **If you test it, please report the result to the group (works / build error / render problem, with your Mac model and macOS version), so we can update this section.**
+
+Requirements: macOS 12+, Xcode Command Line Tools (`xcode-select --install`), Homebrew, and a local vcpkg clone.
+
+```bash
+brew install cmake ninja pkg-config
+git clone https://github.com/microsoft/vcpkg ~/vcpkg && ~/vcpkg/bootstrap-vcpkg.sh
+
+# Apple Silicon: arm64 / arm64-osx    Intel: x86_64 / x64-osx
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug \
+  -DCMAKE_TOOLCHAIN_FILE=$HOME/vcpkg/scripts/buildsystems/vcpkg.cmake \
+  -DVCPKG_TARGET_TRIPLET=arm64-osx -DCMAKE_OSX_ARCHITECTURES=arm64
+cmake --build build
+
+./build/ACG        # run from the repository root (relative res/ paths)
+```
+
+Notes:
+
+- macOS has OpenGL 4.1 core only, which is enough for this project.
+- The first configure builds all dependencies (10–20 min).
+- Do not run the terminal under Rosetta on Apple Silicon (vcpkg would pick the Intel triplet).
+- On Retina displays the GUI font looks slightly soft (known, cosmetic).
+- If the volume looks blocky (no smooth interpolation between voxels), the GPU may not filter 32-bit float textures; please report it.
 
 ## Using the application
 

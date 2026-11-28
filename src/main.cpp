@@ -166,8 +166,15 @@ int main(void)
 		return -1;
 
 	// Create a windowed mode window and its OpenGL context
-	glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
-	glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
+	// OpenGL 4.1 core profile, forward-compatible. macOS needs the core-profile hints:
+	// otherwise it gives a legacy OpenGL 2.1 context where our "#version 330 core"
+	// shaders do not compile. 4.1 is the newest version macOS offers, and the
+	// framework's built-in shaders (shader.cpp) are "#version 410 core", so we ask
+	// for exactly 4.1. On Windows the driver may return a newer core version.
+	glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 4);
+	glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 1);
+	glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
+	glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GL_TRUE);
 
 	// 1600 x 900 fits a 1920 x 1080 screen with the taskbar. The em dash is written
 	// as UTF-8 bytes so the title is correct whatever the source file encoding.
@@ -182,9 +189,13 @@ int main(void)
 	glfwMakeContextCurrent(window);
 	glfwSwapInterval(1); // enable vsync
 
-	// Glew (OpenGL API)
+	// Glew (OpenGL API). glewExperimental makes GLEW load every function pointer in a
+	// core context. glewInit can leave a harmless GL error behind (e.g. GL_INVALID_ENUM
+	// from querying extensions the old way); clear it so later error checks don't fire.
+	glewExperimental = GL_TRUE;
 	if (glewInit() != GLEW_OK)
 		std::cout << "[Error] GLEW not initialized" << std::endl;
+	while (glGetError() != GL_NO_ERROR) {}
 	fprintf(stdout, "[Info] Using GLEW %s\n", glewGetString(GLEW_VERSION));
 
 	// Get version info
