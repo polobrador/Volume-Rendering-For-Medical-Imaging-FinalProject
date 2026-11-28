@@ -10,7 +10,9 @@
 VolumeMaterial::VolumeMaterial(glm::vec4 color)
 {
 	this->color = color;
-	this->shader = Shader::Get("res/shaders/basic.vs", "res/shaders/dicom_volume.fs");
+	this->xrayShader = Shader::Get("res/shaders/basic.vs", "res/shaders/dicom_volume.fs");
+	this->emissionAbsorptionShader = Shader::Get("res/shaders/basic.vs", "res/shaders/dicom_emission_absorption.fs");
+	this->shader = this->xrayShader;
 }
 
 VolumeMaterial::~VolumeMaterial()
@@ -19,12 +21,12 @@ VolumeMaterial::~VolumeMaterial()
 		glDeleteTextures(1, &this->transferFunctionTexture);
 }
 
-// Builds the HU -> sigma table on the CPU and uploads it as a 1D texture.
+// Builds the HU -> (colour, sigma) table on the CPU and uploads it as a 1D RGBA texture.
 // Called only when the tissue classes changed (dirty flag).
 void VolumeMaterial::uploadTransferFunction()
 {
 	this->transferFunctionDirty = false;
-	const std::vector<float> table = buildLookupTable(this->tissueClasses);
+	const std::vector<glm::vec4> table = buildLookupTable(this->tissueClasses);
 
 	GLint maximumTextureSize = 0;
 	glGetIntegerv(GL_MAX_TEXTURE_SIZE, &maximumTextureSize);
@@ -39,14 +41,14 @@ void VolumeMaterial::uploadTransferFunction()
 	if (this->transferFunctionTexture == 0)
 		glGenTextures(1, &this->transferFunctionTexture);
 	glBindTexture(GL_TEXTURE_1D, this->transferFunctionTexture);
-	// NEAREST: each HU gets exactly the sigma of its class (sharp class edges).
+	// NEAREST: each HU gets exactly the colour + sigma of its class (sharp class edges).
 	glTexParameteri(GL_TEXTURE_1D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
 	glTexParameteri(GL_TEXTURE_1D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
 	// CLAMP: HU below -1024 use the first entry, above 3071 the last.
 	glTexParameteri(GL_TEXTURE_1D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
 	glTexParameteri(GL_TEXTURE_1D, GL_TEXTURE_BASE_LEVEL, 0);
 	glTexParameteri(GL_TEXTURE_1D, GL_TEXTURE_MAX_LEVEL, 0);
-	glTexImage1D(GL_TEXTURE_1D, 0, GL_R32F, kTransferFunctionEntries, 0, GL_RED, GL_FLOAT, table.data());
+	glTexImage1D(GL_TEXTURE_1D, 0, GL_RGBA32F, kTransferFunctionEntries, 0, GL_RGBA, GL_FLOAT, table.data());
 	glBindTexture(GL_TEXTURE_1D, 0);
 
 	if (glGetError() != GL_NO_ERROR)
@@ -73,7 +75,7 @@ void VolumeMaterial::setUniforms(Camera* camera, glm::mat4 model)
 	this->shader->setUniform("u_model", model);
 
 	this->shader->setUniform("u_background_color", Application::instance->background_color);
-	this->shader->setUniform("u_global_absorption_scale", this->globalAbsorptionScale);
+	this->shader->setUniform("u_global_absorption_scale", this->currentAbsorptionScale());
 	this->shader->setUniform("u_tf_min_hu", static_cast<float>(kTransferFunctionMinHu));
 	this->shader->setUniform("u_tf_entries", static_cast<float>(kTransferFunctionEntries));
 	this->shader->setUniform("u_local_camera_position", local_camera_pos);
@@ -100,6 +102,8 @@ void VolumeMaterial::render(Mesh* mesh, glm::mat4 model, Camera* camera)
 	if (this->transferFunctionTexture == 0)
 		return;   // upload failed; the error is shown in the GUI
 
+	// Both shaders take exactly the same uniforms; only the compositing differs.
+	this->shader = this->renderMode == RenderMode::XRay ? this->xrayShader : this->emissionAbsorptionShader;
 	if (mesh && this->shader) {
 		// Enable shader
 		this->shader->enable();

@@ -286,9 +286,23 @@ void Application::renderRenderingSection()
 {
     VolumeMaterial& material = *this->volumeMaterial;
 
+    // Render mode. Switching sets the recommended background once; it can still
+    // be changed in the Scene panel afterwards.
+    const char* modeNames[] = { "X-ray (absorption only)", "Emission-absorption (color, extra)" };
+    int mode = static_cast<int>(material.renderMode);
+    if (ImGui::Combo("Render mode", &mode, modeNames, IM_ARRAYSIZE(modeNames)))
+    {
+        material.renderMode = static_cast<VolumeMaterial::RenderMode>(mode);
+        this->background_color = material.renderMode == VolumeMaterial::RenderMode::XRay
+            ? glm::vec3(1.f)      // X-ray: absorption can only darken a white "film"
+            : glm::vec3(0.1f);    // emission-absorption: colours read best on dark grey
+    }
+    const bool colorMode = material.renderMode == VolumeMaterial::RenderMode::EmissionAbsorption;
+
     this->renderHuHistogram();
 
-    // Presets set visibility + sigma (never the ranges, except Reset to defaults).
+    // Presets set visibility + sigma (never the ranges or colours, except Reset to
+    // defaults) and reset the current mode's absorption scale to its default.
     struct PresetButton { const char* label; TransferFunctionPreset preset; };
     const PresetButton presets[] = {
         { "All tissues", TransferFunctionPreset::AllTissues },
@@ -305,7 +319,16 @@ void Application::renderRenderingSection()
             ImGui::SameLine();
         if (ImGui::Button(presets[index].label))
         {
-            applyPreset(presets[index].preset, material.tissueClasses, material.globalAbsorptionScale);
+            applyPreset(presets[index].preset, material.tissueClasses);
+            if (presets[index].preset == TransferFunctionPreset::ResetToDefaults)
+            {
+                material.absorptionScale[0] = VolumeMaterial::kDefaultAbsorptionScale[0];
+                material.absorptionScale[1] = VolumeMaterial::kDefaultAbsorptionScale[1];
+            }
+            else
+            {
+                material.resetCurrentAbsorptionScale();
+            }
             material.transferFunctionDirty = true;
         }
     }
@@ -318,6 +341,13 @@ void Application::renderRenderingSection()
         TissueClass& tissue = material.tissueClasses[index];
         ImGui::PushID(static_cast<int>(index));
         material.transferFunctionDirty |= ImGui::Checkbox("##visible", &tissue.visible);
+        if (colorMode)
+        {
+            // Emitted colour; X-ray mode ignores it, so it is only shown here.
+            ImGui::SameLine();
+            material.transferFunctionDirty |= ImGui::ColorEdit3("##color", &tissue.color.r,
+                ImGuiColorEditFlags_NoInputs | ImGuiColorEditFlags_NoLabel);
+        }
         ImGui::SameLine();
         ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x * 0.40f);
         material.transferFunctionDirty |= ImGui::DragIntRange2("##range", &tissue.minHu, &tissue.maxHu,
@@ -346,9 +376,10 @@ void Application::renderRenderingSection()
     if (!material.transferFunctionStatus.empty())
         ImGui::TextColored(ImVec4(1.f, 0.35f, 0.35f, 1.f), "%s", material.transferFunctionStatus.c_str());
 
-    // The scale is a shader uniform, so it needs no table rebuild.
-    ImGui::SliderFloat("Global absorption scale", &material.globalAbsorptionScale, 0.1f, 10.f, "%.2f",
-        ImGuiSliderFlags_Logarithmic);
+    // The scale is a shader uniform, so it needs no table rebuild. Each render
+    // mode keeps its own value (defaults: X-ray 1.0, emission-absorption 2.0).
+    ImGui::SliderFloat(colorMode ? "Absorption scale (emission-absorption)" : "Absorption scale (X-ray)",
+        &material.currentAbsorptionScale(), 0.1f, 10.f, "%.2f", ImGuiSliderFlags_Logarithmic);
     ImGui::SliderFloat("Step size (mm)", &material.stepMm, 0.05f, 5.f, "%.2f",
         ImGuiSliderFlags_Logarithmic);
 }

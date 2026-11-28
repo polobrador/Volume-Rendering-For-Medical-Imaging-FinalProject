@@ -7,7 +7,14 @@
 //     pixel = background * exp(-sum(sigma * stepLengthMm))
 // All lengths in that sum are in millimetres of patient space, so the result
 // does not depend on the voxel shape, the volume's proportions or the view direction.
-// sigma comes from the transfer function: a 1D lookup texture HU -> sigma (per mm).
+// sigma comes from the transfer function: a 1D RGBA lookup texture HU -> (colour, sigma
+// per mm). This X-ray mode reads only .a (sigma); the colour is used by the extra
+// emission-absorption mode (dicom_emission_absorption.fs).
+//
+// SHARED CODE: from "in vec3 v_position" to "end of shared code above main()", and
+// the ray setup at the start of main() up to "end of shared ray setup", are identical
+// in dicom_emission_absorption.fs. Keep them in sync (our framework has no GLSL
+// #include, so this small duplication is accepted).
 
 in vec3 v_position;
 
@@ -23,7 +30,7 @@ uniform vec3 u_half_axis_y_mm;
 uniform vec3 u_half_axis_z_mm;
 // CT values in HU; padding outside the scan's field of view is already air (-1000 HU).
 uniform sampler3D u_volume_texture;
-// Transfer function: texel i holds sigma (per mm) for HU = u_tf_min_hu + i.
+// Transfer function: texel i holds (colour, sigma per mm) for HU = u_tf_min_hu + i.
 uniform sampler1D u_transfer_function;
 uniform float u_tf_min_hu;           // -1024
 uniform float u_tf_entries;          // 4096
@@ -40,14 +47,16 @@ vec2 intersectAABB(vec3 rayOrigin, vec3 rayDir, vec3 boxMin, vec3 boxMax)
     return vec2(max(max(t1.x, t1.y), t1.z), min(min(t2.x, t2.y), t2.z));
 }
 
-// HU -> sigma (per mm). The +0.5 puts each whole HU on the centre of its texel
-// (texel i spans [i, i+1) / entries); with NEAREST filtering this rounds HU to
-// the nearest integer. Values outside -1024..3071 clamp to the end texels.
-float sigmaForHu(float hu)
+// HU -> transfer function texel: rgb = class colour, a = sigma (per mm, unscaled).
+// The +0.5 puts each whole HU on the centre of its texel (texel i spans
+// [i, i+1) / entries); with NEAREST filtering this rounds HU to the nearest
+// integer. Values outside -1024..3071 clamp to the end texels.
+vec4 lookupTransferFunction(float hu)
 {
     float u = (hu - u_tf_min_hu + 0.5) / u_tf_entries;
-    return texture(u_transfer_function, u).r * u_global_absorption_scale;
+    return texture(u_transfer_function, u);
 }
+// ---- end of shared code above main() ----
 
 void main()
 {
@@ -65,6 +74,7 @@ void main()
     float mmPerLocalUnit = length(localToMm * rayDir);
     float stepMm = max(u_step_mm, 0.01);
     float stepLocal = stepMm / mmPerLocalUnit;   // the same physical step, in local units
+    // ---- end of shared ray setup ----
 
     float opticalThickness = 0.0;
     float rayMarch = entryDist + 0.5 * stepLocal;
@@ -75,7 +85,8 @@ void main()
         // Post-classification: the HU value is interpolated first (trilinear
         // GL_LINEAR 3D texture), then classified by the transfer function.
         float hu = texture(u_volume_texture, uvw).r;
-        opticalThickness += sigmaForHu(hu) * stepMm;
+        float sigma = lookupTransferFunction(hu).a * u_global_absorption_scale;   // X-ray: only .a
+        opticalThickness += sigma * stepMm;
         // Once less than 1% of the background survives, further samples
         // cannot visibly change the pixel.
         if (opticalThickness > 4.6052) // -ln(0.01)

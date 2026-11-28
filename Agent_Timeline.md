@@ -420,3 +420,64 @@ This file records project changes made with the coding agent and why they were m
   - **Preset values:** "All tissues" now copies visibility and sigma from `defaultTissueClasses()` (keeping the current HU ranges), so the default numbers exist in only one place. The other presets keep their own values and reasoning from above.
   - **Superseded numbers:** the step 8a entry's default sigma values and its "0.79" reasoning are replaced by the values here.
 - **How to test:** load series-000003 acquisition 1. The histogram axis should read −1024 … about 1503 HU, with the bands still over the right peaks and the tooltip matching the bar under the mouse. Untick **Log scale** to see linear counts. The default view should now be noticeably darker (mid-grey body, dark spine). The build succeeded and the app starts; the GUI and the image were not checked by running the app.
+
+### Extra render mode: emission-absorption with colours (step 9)
+
+- **Files:** `res/shaders/dicom_emission_absorption.fs` (new), `res/shaders/dicom_volume.fs`, `src/graphics/transfer_function.h/.cpp`, `src/graphics/material.h/.cpp`, `src/application.cpp`, `README.md`, `CLAUDE.md`.
+- **What changed:**
+  - **RGBA table:** the transfer function lookup table is now **RGBA** (`GL_RGBA32F`, 4096 texels, same `GL_NEAREST`, clamp-to-edge and `u = (HU + 1024 + 0.5) / 4096`). `rgb` is the class colour and `a` is sigma per mm.
+  - **X-ray shader:** it now reads `.a` from a shared `lookupTransferFunction()`. Its image is **bit-identical** to before (verified, see How to test).
+  - **New shader:** `dicom_emission_absorption.fs` has the same uniforms, AABB intersection, table lookup and ray setup in mm as the X-ray shader, but composites front to back.
+  - **GUI:**
+    - **Render mode** at the top of section 3: X-ray (absorption only), the default; or Emission-absorption (color, extra). Switching sets the recommended background: white for X-ray, dark grey 0.1 for emission-absorption.
+    - Per-class **colour swatches** appear only in emission-absorption mode.
+    - **One absorption scale per mode:** X-ray 1.0, emission-absorption 2.0.
+  - **Presets:** they work in both modes and reset the current mode's scale to its default. **Reset to defaults** also restores the colours and both scales.
+- **The emission-absorption model (for the presentation):**
+  - **Emission is the transfer function's colour, not a light source.** There are no lights, no shading and no scattering. Each sample "glows" with the colour of its tissue class and also absorbs with that class's sigma.
+  - **Opacity of one step:** `alpha = 1 − exp(−sigma × stepMm)`, which is the Beer-Lambert absorption over one step, the same physics as X-ray mode.
+  - **Front-to-back compositing** along the ray, starting at the camera:
+    ```
+    C += (1 − A) × alpha × colour
+    A += (1 − A) × alpha
+    final = C + (1 − A) × background
+    ```
+    `A` is the opacity accumulated so far, so **`(1 − A)` is the fraction of light that still passes through everything in front of this sample**. A sample behind an almost opaque bone gets `(1 − A) ≈ 0` and contributes nothing, which is how occlusion works. The ray stops early once `A > 0.99`, since nothing behind can still be seen.
+  - **Comparison with X-ray mode:**
+    - X-ray **adds** `sigma × step` along the whole ray, and addition doesn't care about order. Every sample counts equally wherever it is, and a front view and a back view give the same image.
+    - Emission-absorption is **depth-ordered**: what is nearer the camera hides what is behind it. That gives a 3D impression of which structure is in front, at the cost of no longer being a physically meaningful projection.
+  - **Shared RGBA table:** both shaders read the same texture. X-ray uses only `.a`, so colours can never change the X-ray image.
+- **Default colours** (atlas convention, readable on dark grey):
+
+  | Class | Colour | Why |
+  |---|---|---|
+  | Lung | light blue (0.60, 0.75, 1.00) | air-filled, cool colour |
+  | Fat | yellow (1.00, 0.85, 0.40) | the conventional colour of fat |
+  | Soft tissue | light red (0.90, 0.55, 0.50) | flesh |
+  | Contrast vessels | strong red (0.85, 0.10, 0.10) | blood, darker and more saturated than soft tissue so vessels stand out |
+  | Bone | ivory (1.00, 0.97, 0.88) | brightest |
+
+- **Why a separate absorption scale (2.0 for emission-absorption):** a class's opacity along a path L is `1 − exp(−sigma × scale × L)`. With the default sigma values at scale 2.0:
+
+  | Path | Opacity |
+  |---|---|
+  | 40 mm of spine (0.024/mm) | 1 − e^−1.92 = **0.85, mostly opaque** |
+  | a 10 mm rib | 0.38 |
+  | about 100 mm of soft tissue in front of the spine (0.003/mm) | 1 − e^−0.60 = **0.45, translucent** |
+  | the full 230 mm of soft tissue | 0.75 |
+
+  At scale 1.0 the spine would reach only 0.62 opacity.
+- **Shared code:** GLSL has no `#include` in our framework. The framework's macro option prepends `#define`s **before** `#version`, which GLSL rejects. So the uniforms, `intersectAABB`, `lookupTransferFunction` and the ray setup are copied verbatim into both shaders, between "SHARED CODE" markers. The new file was assembled by extracting those parts from `dicom_volume.fs`, and a diff confirmed they are identical.
+- **How to test:**
+  1. **X-ray identical:** load a volume in X-ray mode; it must look exactly as before.
+     - Verified 2026-11-28 with a throwaway offscreen OpenGL program: a synthetic 64³ volume (soft tissue, fat shell, bone core, a contrast tube, lung pockets, air, noise) was rendered with the **old shader from `HEAD` + an R32F table** and with the **new shader + the RGBA table**. Three views (front, top, oblique) were rendered at two absorption scales, into an RGBA32F framebuffer. **All 6 images were bit-identical** (memcmp of every float).
+     - The emission-absorption shader compiled and produced the expected light-red soft-tissue colour at the centre (rendered over white in that test, so not a check of the dark background).
+  2. **Occlusion:** switch to Emission-absorption, click **Bone + vessels**, and rotate. Red vessels should appear in front of the ivory bone when they are nearer the camera, and be hidden behind it when they are behind.
+  3. **Colour edits:** changing one class's colour swatch changes only that class's colour (and its histogram band). X-ray mode is unaffected.
+  4. **Switching modes:** switching back and forth keeps the classes, ranges, presets, step size and each mode's own absorption scale. Only the background is reset to that mode's recommended colour.
+- **Limitations:**
+  - **No shading:** there are no normals and no light, so surfaces look flat and depth is shown only by occlusion and translucency.
+  - **Colours are a visualization choice:** CT does not measure colour.
+  - **Same classification limits as X-ray mode:** tissues with similar HU share a class, and there are hard class edges and thin shells at boundaries.
+  - **Opaque bone vs see-through soft tissue:** with one sigma per class (shared with X-ray mode), you can't make bone fully opaque while soft tissue stays clearly see-through. Soft tissue paths are about 6× longer than bone paths, while bone's sigma is only 8× higher. Scale 2.0 is a compromise; for a clean skeleton/vessel view use the **Bone + vessels** preset, which hides soft tissue. A separate per-class opacity would remove this limit but was not added.
+  - **Not checked by running the app:** the visual tests 2–4.

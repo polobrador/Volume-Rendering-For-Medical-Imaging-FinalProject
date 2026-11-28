@@ -22,14 +22,14 @@ pixel = background * exp( - sum_over_samples( sigma(HU) * stepSize ) )
 ### The transfer function is the core of the project
 
 - A small list of **tissue classes**, each with: `name`, `HU min`, `HU max`, `color`, `absorption coefficient (sigma)`, `visible`.
-- The CPU converts this list into a **1D lookup texture** (`buildLookupTable`, 4096 entries for HU −1024…3071, `GL_R32F`, `GL_NEAREST`, clamp-to-edge). The shader samples the volume (trilinear HU, post-classification), maps HU to `u = (HU + 1024 + 0.5) / 4096` and reads sigma (per mm). Colour is stored per class but not used yet. If class ranges overlap, the first visible class in the list wins.
+- The CPU converts this list into a **1D lookup texture** (`buildLookupTable`, 4096 entries for HU −1024…3071, `GL_RGBA32F`: rgb = class colour, a = sigma per mm; `GL_NEAREST`, clamp-to-edge). The shader samples the volume (trilinear HU, post-classification), maps HU to `u = (HU + 1024 + 0.5) / 4096` and reads the texel; X-ray mode uses only `.a` (sigma per mm), emission-absorption also uses `.rgb`. If class ranges overlap, the first visible class in the list wins.
 - **Structure isolation = toggling class visibility**: a hidden class writes `sigma = 0` into the lookup, so it no longer absorbs.
 
-### Later extra mode: emission-absorption
+### Extra mode: emission-absorption (implemented 2026-11-28, step 9)
 
 - Front-to-back compositing reusing the **same** transfer function:
   `alpha = 1 - exp(-sigma * stepSize)`, `C += (1 - A) * alpha * color`, `A += (1 - A) * alpha`.
-- Only after the absorption-only mode + transfer function work.
+- `res/shaders/dicom_emission_absorption.fs`, selected with **Render mode** in section 3 (X-ray stays the default and is bit-identical to before). The colour is the emission assigned by the transfer function (no lights, no shading); `final = C + (1 - A) * background`, early stop at A > 0.99. Each mode has its own absorption scale (`VolumeMaterial::absorptionScale`, defaults X-ray 1.0, emission-absorption 2.0); switching sets the background (white / dark grey 0.1). The uniforms, `intersectAABB`, `lookupTransferFunction` and the ray setup are duplicated verbatim in both shaders (marked "SHARED CODE"; the framework has no GLSL #include and prepends macros before #version), so keep them in sync.
 
 ### Current state vs. target (as of 2026-11-28)
 
@@ -71,14 +71,14 @@ There is no automated test suite; "testing" means building and checking behavior
 | Model matrix + local-to-mm matrix L (DICOM orientation/spacing, LPS → scene rotation) | `src/application.cpp` | `buildVolumeModelMatrix` (pure function, anonymous namespace) |
 | Rendering: material + uniforms, transfer function texture | `src/graphics/material.{h,cpp}` | `VolumeMaterial` (`useDicomVolume`, `clearDicomVolume`, `uploadTransferFunction` on `transferFunctionDirty`; not drawn while no CT texture is set) |
 | Transfer function (CPU): tissue classes → HU→sigma table, HU histogram, presets | `src/graphics/transfer_function.{h,cpp}` | `TissueClass`, `defaultTissueClasses`, `buildLookupTable`, `kTransferFunctionMinHu`/`kTransferFunctionEntries`, `computeHuHistogram` (`kHistogramBins`), `applyPreset` |
-| Rendering: ray marcher | `res/shaders/basic.vs`, `res/shaders/dicom_volume.fs` | |
+| Rendering: ray marchers | `res/shaders/basic.vs`, `res/shaders/dicom_volume.fs` (X-ray, main mode), `res/shaders/dicom_emission_absorption.fs` (extra colour mode) | `VolumeMaterial::renderMode` picks the shader |
 | GUI (sections 1. Data, 2. Slice preview, 3. Rendering) and workflow | `src/application.cpp` | `renderGUI` → `renderDataSection`/`renderPreviewSection`/`renderRenderingSection` (+ `renderHuHistogram`); `inspectFolder`, `selectAcquisition`, `loadSelectedVolume`, `loadPreviewSlice`, `updatePreviewTexture`. Transfer function, absorption scale and step live in `VolumeMaterial`; the 2D window lives in `Application` (`previewWindowCenter/Width`). |
 | Framework (camera, scene nodes, mesh, shader, texture) | `src/framework/`, `src/graphics/` | |
 | Build | `CMakeLists.txt` | |
 | Change log | `Agent_Timeline.md` | |
 | Code audit (2026-11-28) and agreed cleanup order | `docs/Copilot_Code_Audit.md` | |
 
-**Agreed cleanup order** (details in `docs/Copilot_Code_Audit.md`): 1) remove VDB (done 2026-11-28) · 2) remove report/CLI (done 2026-11-28) · 3) make the repository buildable from a fresh clone (done 2026-11-28: vcpkg manifest) · 4) simplify the reader and rename it to `DicomLoader` (done 2026-11-28) · 5) padding as air (done 2026-11-28) · 6) physical units in the shader (done 2026-11-28) · 7) one-button GUI (done 2026-11-28) · 8) transfer function with an HU histogram (8a core and 8b histogram/range editing/presets done 2026-11-28) · 9) optional extras.
+**Agreed cleanup order** (details in `docs/Copilot_Code_Audit.md`): 1) remove VDB (done 2026-11-28) · 2) remove report/CLI (done 2026-11-28) · 3) make the repository buildable from a fresh clone (done 2026-11-28: vcpkg manifest) · 4) simplify the reader and rename it to `DicomLoader` (done 2026-11-28) · 5) padding as air (done 2026-11-28) · 6) physical units in the shader (done 2026-11-28) · 7) one-button GUI (done 2026-11-28) · 8) transfer function with an HU histogram (8a core and 8b histogram/range editing/presets done 2026-11-28) · 9) optional extras (emission-absorption colour mode done 2026-11-28; still open: camera inside the volume, audit 1.6).
 
 ## 5. Standing rules
 

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <glm/vec3.hpp>
+#include <glm/vec4.hpp>
 
 #include <cstddef>
 #include <string>
@@ -17,8 +18,8 @@ struct TissueClass
 	std::string name;         // fixed; presets find classes by name
 	int minHu = 0;            // inclusive, whole HU
 	int maxHu = 0;            // inclusive, whole HU
-	glm::vec3 color{ 1.f };   // stored for a later coloured X-ray step; the renderer
-	                          // does NOT use it yet (only the GUI histogram bands do)
+	glm::vec3 color{ 1.f };   // emitted colour in emission-absorption mode (and the GUI
+	                          // histogram bands); X-ray mode ignores it
 	float sigmaPerMm = 0.f;   // absorption coefficient when the class is visible
 	bool visible = true;      // hidden class = sigma 0, which isolates the other structures
 };
@@ -32,11 +33,11 @@ constexpr int kTransferFunctionMaxHu = kTransferFunctionMinHu + kTransferFunctio
 // -499..-151 HU are not covered and get sigma 0.
 std::vector<TissueClass> defaultTissueClasses();
 
-// Builds the table: entry i is the HU value (kTransferFunctionMinHu + i) and
-// holds the sigma of the FIRST visible class whose range contains that HU
+// Builds the RGBA table: entry i is the HU value (kTransferFunctionMinHu + i):
+// rgb = colour and a = sigma (per mm) of the FIRST visible class whose range contains that HU
 // (if ranges overlap, the earlier class in the list wins), or 0 if no visible
-// class covers it.
-std::vector<float> buildLookupTable(const std::vector<TissueClass>& classes);
+// class covers it (then rgba = 0). X-ray mode reads only .a.
+std::vector<glm::vec4> buildLookupTable(const std::vector<TissueClass>& classes);
 
 // HU histogram: 256 bins of 16 HU over -1024..3071 (each bin covers exactly
 // 16 lookup-table entries). Values outside the range go into the first/last bin.
@@ -49,8 +50,8 @@ constexpr int kHistogramBins = kTransferFunctionEntries / kHistogramBinHu;
 std::vector<size_t> computeHuHistogram(const std::vector<float>& huValues, size_t paddingVoxelCount);
 
 // Presets set the visibility and sigma of the default classes (found by name)
-// and the global absorption scale. They never change the HU ranges, except
-// ResetToDefaults, which restores the default classes completely.
+// (not the colours, not the absorption scale). They never change the HU ranges, except
+// ResetToDefaults, which restores the default classes completely (incl. colours).
 enum class TransferFunctionPreset
 {
 	AllTissues,
@@ -61,4 +62,4 @@ enum class TransferFunctionPreset
 	ResetToDefaults
 };
 
-void applyPreset(TransferFunctionPreset preset, std::vector<TissueClass>& classes, float& globalAbsorptionScale);
+void applyPreset(TransferFunctionPreset preset, std::vector<TissueClass>& classes);

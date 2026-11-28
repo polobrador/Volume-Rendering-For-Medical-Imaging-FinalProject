@@ -59,10 +59,10 @@ The control panel has three sections:
 2. **Slice preview**: a slider to browse the 2D slices of the selected acquisition, and **Window center/width** (HU) for this 2D image only.
 3. **Rendering**: the **transfer function**, which maps each CT value (HU) to an absorption coefficient sigma (per mm) through five tissue classes: Lung (−900..−500 HU), Fat (−150..−50), Soft tissue (−49..149), Contrast vessels (150..299) and Bone (300..3071). Air and other values get sigma 0.
    - The **HU histogram** of the loaded volume (16-HU bins, plotted from the volume's lowest to highest HU; **Log scale** checkbox to switch between log and linear counts) shows which HU values occur; the visible classes are drawn as coloured bands on it, and hovering shows the voxel count per bin. Air (≈ −1000), fat (≈ −100) and soft tissue (≈ +40) form the main peaks.
-   - **Presets**: All tissues, Bone only, Bone + vessels, Lungs, Organs / soft tissue, and Reset to defaults. Presets set visibility and sigma; only Reset also restores the HU ranges.
+   - **Presets**: All tissues, Bone only, Bone + vessels, Lungs, Organs / soft tissue, and Reset to defaults. Presets set visibility and sigma (and reset the current mode's absorption scale); only Reset also restores the HU ranges and colours.
    - Per class: tick it to make it visible (untick → transparent), drag its **HU range**, and set its **sigma** (per mm). If two visible ranges overlap, a warning appears and the class listed first wins.
-   - **Global absorption scale** makes the whole image lighter or darker; **Step size (mm)** sets the ray-marching step.
-   - The renderer is absorption-only (X-ray-like): `pixel = background × exp(−Σ sigma × step)`.
+   - **Absorption scale** (one per render mode) makes the whole image lighter or darker; **Step size (mm)** sets the ray-marching step.
+   - **Render mode** (top of the section): **X-ray (absorption only)**, the main mode: `pixel = background × exp(−Σ sigma × step)`, on a white background. **Emission-absorption (color, extra)**: every class emits its colour (a colour swatch appears next to each class) and absorbs with the same sigma; samples are composited front to back, so nearer structures hide those behind them, on a dark grey background. Switching modes sets the background; you can still change it in the Scene panel.
 
 After loading, the voxel data is kept only on the GPU (the CPU copy is freed after the histogram is computed), so to change the data, click **Load volume** again.
 

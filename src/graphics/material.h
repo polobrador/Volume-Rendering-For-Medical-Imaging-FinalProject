@@ -31,12 +31,21 @@ public:
 	VolumeMaterial(glm::vec4 color = glm::vec4(1.f));
 	~VolumeMaterial();
 
-	// Transfer function: tissue classes (HU range -> sigma per mm). Edit them,
-	// then set transferFunctionDirty; the lookup texture is rebuilt on the next draw.
+	// X-ray is the main mode (the one our teacher asked for); emission-absorption
+	// is the extra coloured mode. Both use the same transfer function table.
+	enum class RenderMode { XRay = 0, EmissionAbsorption = 1 };
+	RenderMode renderMode = RenderMode::XRay;
+
+	// Transfer function: tissue classes (HU range -> colour + sigma per mm). Edit
+	// them, then set transferFunctionDirty; the lookup texture is rebuilt on the next draw.
 	std::vector<TissueClass> tissueClasses = defaultTissueClasses();
 	bool transferFunctionDirty = true;
-	// Multiplies every class's sigma (1 = the sigma values as listed).
-	float globalAbsorptionScale = 1.f;
+	// Multiplies every class's sigma, one value per render mode, because the same
+	// sigma looks much more transparent when composited than in an X-ray.
+	static constexpr float kDefaultAbsorptionScale[2] = { 1.f, 2.f };   // X-ray, emission-absorption
+	float absorptionScale[2] = { kDefaultAbsorptionScale[0], kDefaultAbsorptionScale[1] };
+	float& currentAbsorptionScale() { return this->absorptionScale[static_cast<int>(this->renderMode)]; }
+	void resetCurrentAbsorptionScale() { this->currentAbsorptionScale() = kDefaultAbsorptionScale[static_cast<int>(this->renderMode)]; }
 	// Error from building/uploading the lookup texture; shown in the GUI.
 	std::string transferFunctionStatus;
 	// Ray-marching step length in mm (patient space).
@@ -57,7 +66,10 @@ public:
 	void renderInMenu() override;
 
 private:
-	// 1D GL_R32F lookup texture (kTransferFunctionEntries texels), owned here.
+	Shader* xrayShader = NULL;                 // res/shaders/dicom_volume.fs
+	Shader* emissionAbsorptionShader = NULL;   // res/shaders/dicom_emission_absorption.fs
+	// 1D GL_RGBA32F lookup texture (kTransferFunctionEntries texels), owned here:
+	// rgb = class colour, a = sigma per mm.
 	GLuint transferFunctionTexture = 0;
 	void uploadTransferFunction();
 };

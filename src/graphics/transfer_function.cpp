@@ -11,18 +11,21 @@ std::vector<TissueClass> defaultTissueClasses()
 	// same ratios to soft tissue (lung 0.1x, fat 0.3x, vessels 4x, bone 8x);
 	// bone is exaggerated (physically about 2-2.5x) so the skeleton stands out.
 	return {
-		//  name               min HU  max HU  color (GUI bands only)        sigma/mm  visible
-		{ "Lung",              -900,   -500,   glm::vec3(0.9f, 0.7f, 0.7f), 0.0003f,  true },
-		{ "Fat",               -150,    -50,   glm::vec3(1.0f, 0.9f, 0.5f), 0.0009f,  true },
-		{ "Soft tissue",        -49,    149,   glm::vec3(0.9f, 0.5f, 0.4f), 0.0030f,  true },
-		{ "Contrast vessels",   150,    299,   glm::vec3(0.9f, 0.1f, 0.1f), 0.0120f,  true },
-		{ "Bone",               300,   3071,   glm::vec3(1.0f, 1.0f, 0.9f), 0.0240f,  true },
+		// Colours (emission-absorption mode only), anatomy-atlas convention, readable on
+		// a dark background: lung light blue, fat yellow, soft tissue light red, contrast
+		// vessels strong red (stand out from soft tissue), bone ivory (brightest).
+		//  name               min HU  max HU  color                           sigma/mm  visible
+		{ "Lung",              -900,   -500,   glm::vec3(0.60f, 0.75f, 1.00f), 0.0003f,  true },
+		{ "Fat",               -150,    -50,   glm::vec3(1.00f, 0.85f, 0.40f), 0.0009f,  true },
+		{ "Soft tissue",        -49,    149,   glm::vec3(0.90f, 0.55f, 0.50f), 0.0030f,  true },
+		{ "Contrast vessels",   150,    299,   glm::vec3(0.85f, 0.10f, 0.10f), 0.0120f,  true },
+		{ "Bone",               300,   3071,   glm::vec3(1.00f, 0.97f, 0.88f), 0.0240f,  true },
 	};
 }
 
-std::vector<float> buildLookupTable(const std::vector<TissueClass>& classes)
+std::vector<glm::vec4> buildLookupTable(const std::vector<TissueClass>& classes)
 {
-	std::vector<float> table(kTransferFunctionEntries, 0.f);
+	std::vector<glm::vec4> table(kTransferFunctionEntries, glm::vec4(0.f));
 	for (int index = 0; index < kTransferFunctionEntries; ++index)
 	{
 		const int hu = kTransferFunctionMinHu + index;
@@ -32,7 +35,7 @@ std::vector<float> buildLookupTable(const std::vector<TissueClass>& classes)
 			// (unless a later visible class overlaps it).
 			if (tissue.visible && hu >= tissue.minHu && hu <= tissue.maxHu)
 			{
-				table[index] = tissue.sigmaPerMm;   // first visible match wins
+				table[index] = glm::vec4(tissue.color, tissue.sigmaPerMm);   // first visible match wins
 				break;
 			}
 		}
@@ -83,15 +86,15 @@ namespace
 	}
 }
 
-void applyPreset(TransferFunctionPreset preset, std::vector<TissueClass>& classes, float& globalAbsorptionScale)
+void applyPreset(TransferFunctionPreset preset, std::vector<TissueClass>& classes)
 {
-	// All presets use scale 1, so the sigma values below are the whole story.
+	// The caller resets the current render mode's absorption scale to its default
+	// afterwards, so each preset gives a predictable result in both modes.
 	// Path-length reasoning (transmittance = exp(-sigma * mm)) is in Agent_Timeline.md.
-	globalAbsorptionScale = 1.f;
 	switch (preset)
 	{
 	case TransferFunctionPreset::ResetToDefaults:
-		classes = defaultTissueClasses();   // also restores the HU ranges
+		classes = defaultTissueClasses();   // also restores the HU ranges and colours
 		break;
 	case TransferFunctionPreset::AllTissues:
 		// Visibility and sigma of the defaults, but keep the current HU ranges.
